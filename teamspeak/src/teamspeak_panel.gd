@@ -49,9 +49,13 @@ const SETTINGS_PAGES: Dictionary = {
 		"noise_suppression",
 	],
 	"Query": ["query_enabled", "query_port", "query_login", "query_password", "query_refresh"],
+	"Shortcuts": ["mute_shortcut", "deafen_shortcut"],
 }
 
 var _client: Node
+var _shortcuts: Node
+# Shortcut name -> the keys last set, so applying other settings doesn't register them again.
+var _applied_shortcuts: Dictionary = {}
 var _identity: String = ""
 var _status: Status = Status.DISCONNECTED
 var _snapshot: Dictionary = {}
@@ -161,6 +165,18 @@ func _init() -> void:
 			"How quickly mute and away changes show up, 1 to 240. Joins and channel switches are always instant."
 		)
 	)
+	config.add_string(
+		"Mute shortcut",
+		"mute_shortcut",
+		"",
+		(
+			"Toggles the microphone, also while DreamDeck isn't focused. For example Ctrl+Shift+M or F13, "
+			+ "empty for none. Needs X11 on Linux."
+		)
+	)
+	config.add_string(
+		"Deafen shortcut", "deafen_shortcut", "", "Toggles the sound, like the mute shortcut."
+	)
 
 
 func _ready() -> void:
@@ -176,6 +192,9 @@ func _ready() -> void:
 	_client.online_list_changed.connect(_on_online_list_changed)
 	_client.query_error_changed.connect(_on_query_error_changed)
 	_client.client_notice.connect(_on_client_notice)
+	_shortcuts = TeamSpeakNative.new_shortcuts()
+	add_child(_shortcuts)
+	_shortcuts.pressed.connect(_on_shortcut_pressed)
 
 	_mute_button.toggled.connect(_on_mute_button_toggled)
 	_deafen_button.toggled.connect(_on_deafen_button_toggled)
@@ -220,6 +239,8 @@ func _init_config() -> void:
 func handle_config() -> void:
 	var data: Dictionary = config.get_as_dict()
 	_apply_audio_settings(data)
+	_apply_shortcut("mute", data["mute_shortcut"])
+	_apply_shortcut("deafen", data["deafen_shortcut"])
 
 	_client.set_query(
 		data["query_enabled"],
@@ -546,6 +567,23 @@ func _on_deafen_button_toggled(pressed: bool) -> void:
 	_client.set_output_muted(pressed)
 	_update_mute_icons()
 	_save_state()
+
+
+func _apply_shortcut(shortcut_name: String, shortcut: String) -> void:
+	if _applied_shortcuts.get(shortcut_name) == shortcut:
+		return
+	_applied_shortcuts[shortcut_name] = shortcut
+	var error: String = _shortcuts.set_shortcut(shortcut_name, shortcut)
+	if not error.is_empty():
+		_on_error_occurred("%s shortcut: %s" % [shortcut_name.capitalize(), error])
+
+
+func _on_shortcut_pressed(shortcut_name: String) -> void:
+	match shortcut_name:
+		"mute":
+			_mute_button.button_pressed = not _mute_button.button_pressed
+		"deafen":
+			_deafen_button.button_pressed = not _deafen_button.button_pressed
 
 
 func _update_mute_icons() -> void:

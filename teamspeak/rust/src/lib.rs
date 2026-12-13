@@ -4,6 +4,7 @@ pub mod audio;
 mod notice;
 pub mod query;
 pub mod session;
+mod shortcuts;
 mod teamspeak_client;
 
 struct DreamDeckTeamSpeak;

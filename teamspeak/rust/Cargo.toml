@@ -17,6 +17,7 @@ nnnoiseless = { version = "0.5.2", default-features = false }
 tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net", "io-util"] }
 futures = "0.3"
 anyhow = "1"
+global-hotkey = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18.2", features = ["pulseaudio"] }
