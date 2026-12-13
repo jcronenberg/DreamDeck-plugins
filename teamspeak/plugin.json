@@ -1,0 +1,8 @@
+{
+  "plugin_name": "TeamSpeak",
+  "description": "A TeamSpeak 3 voice client in a panel: channel tree, voice activation with noise suppression, mute and deafen, per-user volume, text chat and pokes.",
+  "icon_path": "icons/teamspeak.svg",
+  "allow_os": ["Linux"],
+  "version": "0.1.0",
+  "min_api_version": "0.1.0"
+}

@@ -1,0 +1,128 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://plugins/teamspeak/src/teamspeak_panel.gd" id="1_script"]
+[ext_resource type="Texture2D" path="res://plugins/teamspeak/icons/mic.svg" id="2_mic"]
+[ext_resource type="Texture2D" path="res://plugins/teamspeak/icons/speaker.svg" id="3_speaker"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_background"]
+bg_color = Color(1, 1, 1, 0.0470588)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
+[node name="TeamSpeakPanel" type="PanelContainer"]
+custom_minimum_size = Vector2(200, 160)
+offset_right = 600.0
+offset_bottom = 400.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_background")
+script = ExtResource("1_script")
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="VBox" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="TopBar" type="HBoxContainer" parent="Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="StatusLabel" type="Label" parent="Margin/VBox/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Disconnected"
+text_overrun_behavior = 3
+
+[node name="MuteButton" type="Button" parent="Margin/VBox/TopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+theme_override_constants/icon_max_width = 26
+tooltip_text = "Mute microphone"
+toggle_mode = true
+icon = ExtResource("2_mic")
+icon_alignment = 1
+expand_icon = true
+
+[node name="DeafenButton" type="Button" parent="Margin/VBox/TopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+theme_override_constants/icon_max_width = 26
+tooltip_text = "Mute sound"
+toggle_mode = true
+icon = ExtResource("3_speaker")
+icon_alignment = 1
+expand_icon = true
+
+[node name="ConnectButton" type="Button" parent="Margin/VBox/TopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+text = "Connect"
+
+[node name="Body" type="BoxContainer" parent="Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="ChannelScroll" type="ScrollContainer" parent="Margin/VBox/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="ChannelList" type="VBoxContainer" parent="Margin/VBox/Body/ChannelScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 0
+
+[node name="ChatBox" type="VBoxContainer" parent="Margin/VBox/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+size_flags_stretch_ratio = 1.4
+
+[node name="ChatTabs" type="TabContainer" parent="Margin/VBox/Body/ChatBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+current_tab = 0
+
+[node name="Server" type="RichTextLabel" parent="Margin/VBox/Body/ChatBox/ChatTabs"]
+layout_mode = 2
+bbcode_enabled = true
+scroll_following = true
+metadata/_tab_index = 0
+
+[node name="Channel" type="RichTextLabel" parent="Margin/VBox/Body/ChatBox/ChatTabs"]
+visible = false
+layout_mode = 2
+bbcode_enabled = true
+scroll_following = true
+metadata/_tab_index = 1
+
+[node name="InputRow" type="HBoxContainer" parent="Margin/VBox/Body/ChatBox"]
+layout_mode = 2
+
+[node name="MessageEdit" type="LineEdit" parent="Margin/VBox/Body/ChatBox/InputRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "Message"
+
+[node name="SendButton" type="Button" parent="Margin/VBox/Body/ChatBox/InputRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "Send"

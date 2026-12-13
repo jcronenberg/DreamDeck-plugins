@@ -1,0 +1,6 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.1
+
+[libraries]
+linux.x86_64 = "res://plugins/native_keyboard/rust/target/release/libdreamdeck_native_keyboard.so"

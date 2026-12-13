@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.1
+reloadable = true
+
+[libraries]
+linux.x86_64.debug = "res://plugins/teamspeak/rust/target/debug/libdreamdeck_teamspeak.so"
+linux.x86_64.release = "res://plugins/teamspeak/rust/target/release/libdreamdeck_teamspeak.so"
