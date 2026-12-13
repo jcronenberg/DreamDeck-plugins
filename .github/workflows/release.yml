@@ -52,8 +52,13 @@ jobs:
           unzip -q godot.zip -d godot
           echo "GODOT=$PWD/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
       - name: Install native build dependencies
-        if: matrix.platform != 'any'
+        if: startsWith(matrix.platform, 'linux.')
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Install the Windows cross toolchain
+        if: startsWith(matrix.platform, 'windows.')
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
       - uses: actions/cache@v5
         if: matrix.platform != 'any'
         with:

@@ -6,3 +6,5 @@ reloadable = true
 [libraries]
 linux.x86_64.debug = "res://plugins/teamspeak/rust/target/debug/libdreamdeck_teamspeak.so"
 linux.x86_64.release = "res://plugins/teamspeak/rust/target/release/libdreamdeck_teamspeak.so"
+windows.x86_64.debug = "res://plugins/teamspeak/rust/target/debug/dreamdeck_teamspeak.dll"
+windows.x86_64.release = "res://plugins/teamspeak/rust/target/release/dreamdeck_teamspeak.dll"

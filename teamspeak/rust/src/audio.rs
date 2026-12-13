@@ -6,8 +6,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use audiopus::coder::{Decoder, Encoder};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
-    BufferSize, Device, Host, HostId, SampleFormat, SizedSample, Stream, StreamConfig,
-    SupportedBufferSize,
+    BufferSize, Device, Host, SampleFormat, SizedSample, Stream, StreamConfig, SupportedBufferSize,
 };
 use nnnoiseless::DenoiseState;
 use tokio::sync::mpsc;
@@ -396,11 +395,12 @@ impl Playback {
     }
 }
 
-/// The PulseAudio host gives readable device names and also works on PipeWire;
-/// ALSA is the fallback.
+/// On Linux the PulseAudio host gives readable device names and also works on PipeWire;
+/// ALSA is the fallback. Elsewhere it's the default host, WASAPI on Windows.
 pub fn host() -> Host {
-    if cpal::available_hosts().contains(&HostId::PulseAudio) {
-        if let Ok(host) = cpal::host_from_id(HostId::PulseAudio) {
+    #[cfg(target_os = "linux")]
+    if cpal::available_hosts().contains(&cpal::HostId::PulseAudio) {
+        if let Ok(host) = cpal::host_from_id(cpal::HostId::PulseAudio) {
             return host;
         }
     }
@@ -456,17 +456,28 @@ fn find_device(input: bool, name: &str) -> Result<Device> {
         .ok_or_else(|| anyhow!("Audio device \"{name}\" not found"))
 }
 
-/// Picks a 48 kHz config, preferring f32 samples.
+/// Picks a 48 kHz config, preferring f32 samples. Microphones without 48 kHz run at their default
+/// rate and get resampled, as WASAPI only captures at the device's own rate.
 fn pick_config(device: &Device, input: bool) -> Result<(StreamConfig, SampleFormat)> {
     let configs: Vec<_> = if input {
         device.supported_input_configs()?.collect()
     } else {
         device.supported_output_configs()?.collect()
     };
+    let supports = |rate: u32| {
+        configs
+            .iter()
+            .any(|c| c.min_sample_rate() <= rate && c.max_sample_rate() >= rate)
+    };
+    let rate = if input && !supports(SAMPLE_RATE) {
+        device.default_input_config()?.sample_rate()
+    } else {
+        SAMPLE_RATE
+    };
     let wanted_channels: u16 = if input { 1 } else { PLAYBACK_CHANNELS as u16 };
     let candidates = configs
         .iter()
-        .filter(|c| c.min_sample_rate() <= SAMPLE_RATE && c.max_sample_rate() >= SAMPLE_RATE)
+        .filter(|c| c.min_sample_rate() <= rate && c.max_sample_rate() >= rate)
         .filter(|c| matches!(c.sample_format(), SampleFormat::F32 | SampleFormat::I16));
     // Best match: the wanted channel count, then f32.
     let best = candidates
@@ -477,16 +488,17 @@ fn pick_config(device: &Device, input: bool) -> Result<(StreamConfig, SampleForm
                 c.sample_format() != SampleFormat::F32,
             )
         })
-        .ok_or_else(|| anyhow!("Audio device doesn't support 48 kHz f32/i16 audio"))?;
+        .ok_or_else(|| anyhow!("Audio device doesn't support {rate} Hz f32/i16 audio"))?;
     // Without an explicit size PulseAudio/PipeWire pick buffers of about 2 s, which delays voice
     // by seconds; one 20 ms frame keeps the latency low.
+    let frame = rate / 50;
     let frames = match best.buffer_size() {
-        SupportedBufferSize::Range { min, max } => (FRAME_SIZE as u32).clamp(*min, *max),
-        SupportedBufferSize::Unknown => FRAME_SIZE as u32,
+        SupportedBufferSize::Range { min, max } => frame.clamp(*min, *max),
+        SupportedBufferSize::Unknown => frame,
     };
     let config = StreamConfig {
         channels: best.channels(),
-        sample_rate: SAMPLE_RATE,
+        sample_rate: rate,
         buffer_size: BufferSize::Fixed(frames),
     };
     Ok((config, best.sample_format()))
@@ -544,13 +556,23 @@ fn build_input<T: SizedSample + Into<SampleF32>>(
     capture: Arc<Mutex<CapturePipeline>>,
     failed: StreamFailed,
 ) -> Result<Stream> {
+    let mut resampler =
+        (config.sample_rate != SAMPLE_RATE).then(|| Resampler::new(config.sample_rate));
+    let mut resampled: Vec<f32> = Vec::new();
     let stream = device.build_input_stream::<T, _, _>(
         config,
         move |data: &[T], _| {
             let mono = data
                 .chunks(channels)
                 .map(|frame| frame.iter().map(|&s| s.into().0).sum::<f32>() / channels as f32);
-            lock(&capture).push_samples(mono);
+            match &mut resampler {
+                Some(resampler) => {
+                    resampled.clear();
+                    resampler.process(mono, &mut resampled);
+                    lock(&capture).push_samples(resampled.iter().copied());
+                }
+                None => lock(&capture).push_samples(mono),
+            }
         },
         move |error| {
             eprintln!("TeamSpeak: Audio capture error: {error}");
@@ -559,6 +581,36 @@ fn build_input<T: SizedSample + Into<SampleF32>>(
         None,
     )?;
     Ok(stream)
+}
+
+/// Linear interpolation to [SAMPLE_RATE]; good enough for voice.
+struct Resampler {
+    /// Input samples per output sample.
+    step: f64,
+    /// Position of the next output sample between `previous` (0) and the next input sample (1).
+    position: f64,
+    previous: f32,
+}
+
+impl Resampler {
+    fn new(input_rate: u32) -> Self {
+        Self {
+            step: input_rate as f64 / SAMPLE_RATE as f64,
+            position: 0.0,
+            previous: 0.0,
+        }
+    }
+
+    fn process(&mut self, input: impl IntoIterator<Item = f32>, out: &mut Vec<f32>) {
+        for sample in input {
+            while self.position < 1.0 {
+                out.push(self.previous + (sample - self.previous) * self.position as f32);
+                self.position += self.step;
+            }
+            self.position -= 1.0;
+            self.previous = sample;
+        }
+    }
 }
 
 pub fn open_output(
@@ -792,5 +844,40 @@ mod volume_tests {
         assert!((louder_mic / base - 2.0).abs() < 0.2);
         assert!((quieter_output / base - 0.5).abs() < 0.05);
         assert_eq!(loopback_rms(0.0, 1.0), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod resampler_tests {
+    use super::*;
+
+    fn sine(rate: u32, index: f64) -> f32 {
+        (index * 2.0 * std::f64::consts::PI * 440.0 / rate as f64).sin() as f32
+    }
+
+    #[test]
+    fn resamples_to_48k() {
+        for input_rate in [16000, 44100, 96000] {
+            let mut resampler = Resampler::new(input_rate);
+            let input: Vec<f32> = (0..input_rate)
+                .map(|i| sine(input_rate, i as f64))
+                .collect();
+            let mut out = Vec::new();
+            // Device callbacks deliver odd chunk sizes.
+            for chunk in input.chunks(441) {
+                resampler.process(chunk.iter().copied(), &mut out);
+            }
+            assert!(
+                out.len().abs_diff(SAMPLE_RATE as usize) <= 1,
+                "{input_rate}: {}",
+                out.len()
+            );
+            // Output sample k lies at input index k * step - 1, as interpolation starts from silence.
+            let step = input_rate as f64 / SAMPLE_RATE as f64;
+            let max_error = (10..out.len())
+                .map(|k| (out[k] - sine(input_rate, k as f64 * step - 1.0)).abs())
+                .fold(0.0, f32::max);
+            assert!(max_error < 0.02, "{input_rate}: max error {max_error}");
+        }
     }
 }

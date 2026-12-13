@@ -31,7 +31,8 @@ DreamDeck in the Godot editor as usual: every plugin here shows up as a regular 
 ### Testing a release build
 
 Run `.github/build/build_plugin.sh <plugin> <platform> <output dir>` (platform `any` for plugins without
-Rust, otherwise e.g. `linux.x86_64`), or download the build from a workflow run. Move the plugin's directory out of
+Rust, otherwise e.g. `linux.x86_64`; `windows.x86_64` cross-compiles and needs MinGW-w64 and the
+`x86_64-pc-windows-gnu` Rust target), or download the build from a workflow run. Move the plugin's directory out of
 `plugins/` so the installed copy is used, then install the zip with "Install from file" in DreamDeck's plugin
 browser.
 
@@ -50,7 +51,7 @@ Each plugin is a directory with a `plugin.json` and a `loader.gd`. Its files are
 - `previous_names` (optional): names the plugin had before, so its activation, panels, actions and settings carry
   over.
 - `platforms`: required for plugins with Rust. The platforms it's built for, named like Godot's feature tags
-  (`linux.x86_64`).
+  (`linux.x86_64`, `windows.x86_64`).
 
 ### GDExtension classes
 

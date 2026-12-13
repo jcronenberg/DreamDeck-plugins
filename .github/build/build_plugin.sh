@@ -62,13 +62,18 @@ if [[ "$PLATFORM" != "any" ]]; then
 	case "$PLATFORM" in
 		linux.x86_64) TRIPLE=x86_64-unknown-linux-gnu ;;
 		linux.arm64) TRIPLE=aarch64-unknown-linux-gnu ;;
+		windows.x86_64) TRIPLE=x86_64-pc-windows-gnu ;;
 		*)
 			echo "No Rust target known for $PLATFORM, add it to $(basename "$0")" >&2
 			exit 1
 			;;
 	esac
 	CRATE="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$SRC/rust/Cargo.toml" | head -1)"
-	LIB="lib$CRATE.so"
+	if [[ "$PLATFORM" == windows.* ]]; then
+		LIB="$CRATE.dll"
+	else
+		LIB="lib$CRATE.so"
+	fi
 	# From the crate dir, so cargo reads the crate's .cargo/config.toml.
 	(cd "$SRC/rust" && cargo build --release --target "$TRIPLE")
 
