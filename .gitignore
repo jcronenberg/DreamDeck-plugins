@@ -1,1 +1,3 @@
-*/rust/target/
+*/rust/target/*
+# Keeps the Godot editor out of the build output.
+!*/rust/target/.gdignore
