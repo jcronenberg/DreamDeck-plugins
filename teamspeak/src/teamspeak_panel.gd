@@ -36,6 +36,20 @@ const MAX_VOLUME_PERCENT: int = 400
 const BUTTON_PADDING: int = 5
 # Width-to-height ratio below which the channel list goes above the chat.
 const PORTRAIT_ASPECT: float = 0.9
+# Settings popup tabs and the config keys on each, in order.
+const SETTINGS_PAGES: Dictionary = {
+	"Server": ["address", "nickname", "password", "channel", "auto_connect"],
+	"Audio":
+	[
+		"input_device",
+		"output_device",
+		"input_volume",
+		"output_volume",
+		"voice_threshold",
+		"noise_suppression",
+	],
+	"Query": ["query_enabled", "query_port", "query_login", "query_password", "query_refresh"],
+}
 
 var _client: Node
 var _identity: String = ""
@@ -85,23 +99,30 @@ func _init() -> void:
 	config.add_bool("Connect automatically", "auto_connect", true)
 	config.add_string_array("Microphone", "input_device", DEFAULT_DEVICE, [DEFAULT_DEVICE])
 	config.add_string_array("Speakers", "output_device", DEFAULT_DEVICE, [DEFAULT_DEVICE])
-	config.add_int(
+	config.add_int_slider(
 		"Microphone volume (%)",
 		"input_volume",
 		100,
-		"Amplifies or reduces what others hear from you, 0 to %d." % MAX_VOLUME_PERCENT
+		0,
+		MAX_VOLUME_PERCENT,
+		"Amplifies or reduces what others hear from you."
 	)
-	config.add_int(
+	config.add_int_slider(
 		"Output volume (%)",
 		"output_volume",
 		100,
-		"Volume of everything you hear, 0 to %d." % MAX_VOLUME_PERCENT
+		0,
+		MAX_VOLUME_PERCENT,
+		"Volume of everything you hear."
 	)
-	config.add_float(
+	config.add_float_slider(
 		"Voice activation threshold (dB)",
 		"voice_threshold",
 		-50.0,
-		"Sound below this level isn't sent. The microphone test below shows the current level."
+		LevelMeter.MIN_DB,
+		0.0,
+		1.0,
+		"Sound below this level isn't sent. While connected, the bar shows your microphone level."
 	)
 	config.add_bool(
 		"Noise suppression",
@@ -230,26 +251,49 @@ func edit_config() -> void:
 	_refresh_device_list("input_device", TeamSpeakNative.list_input_devices())
 	_refresh_device_list("output_device", TeamSpeakNative.list_output_devices())
 
-	var config_editor: Config.ConfigEditor = config.generate_editor()
-	var page: VBoxContainer = VBoxContainer.new()
-	page.name = "Settings"
-	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page.add_theme_constant_override("separation", 16)
-	page.add_child(config_editor)
-	page.add_child(HSeparator.new())
-	page.add_child(
-		MicTest.new(
-			_client,
-			config_editor,
-			_apply_audio_settings,
-			func restore() -> void: _apply_audio_settings(config.get_as_dict())
-		)
-	)
+	var page_keys: int = 0
+	var editors: Array[Config.ConfigEditor] = []
+	var pages: Array[Control] = []
+	for title: String in SETTINGS_PAGES:
+		# A page config shares the objects of the real one, which gets the values on confirm.
+		var page_config: Config = Config.new()
+		for key: String in SETTINGS_PAGES[title]:
+			assert(config.get_object(key), "No setting %s in the config" % key)
+			page_config.add_object(config.get_object(key))
+			page_keys += 1
+		var editor: Config.ConfigEditor = page_config.generate_editor()
+		editors.append(editor)
+
+		var page: VBoxContainer = VBoxContainer.new()
+		page.name = title
+		page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		page.add_theme_constant_override("separation", 16)
+		page.add_child(editor)
+		if title == "Audio":
+			var threshold_editor: Config.SliderEditor = editor.get_editor("voice_threshold")
+			var threshold_slider: HSlider = threshold_editor.get_slider()
+			threshold_slider.custom_minimum_size.y = LevelMeter.HEIGHT
+			threshold_slider.add_child(LevelMeter.new(_client))
+			page.add_child(HSeparator.new())
+			page.add_child(
+				MicTest.new(
+					_client,
+					editor,
+					_apply_audio_settings,
+					func restore() -> void: _apply_audio_settings(config.get_as_dict())
+				)
+			)
+		pages.append(page)
+	assert(page_keys == config.get_objects().size(), "A setting is missing from SETTINGS_PAGES")
+
 	PopupManager.init_popup(
-		[page],
+		pages,
 		func apply_and_save() -> void:
-			config_editor.apply()
-			config_editor.save()
+			var values: Dictionary = {}
+			for editor: Config.ConfigEditor in editors:
+				values.merge(editor.serialize())
+			config.apply_dict(values)
+			config.save()
 	)
 
 
@@ -889,8 +933,6 @@ class MicTest:
 	var _config_editor: Config.ConfigEditor
 	var _apply: Callable
 	var _restore: Callable
-	var _meter: LevelMeter = LevelMeter.new()
-	var _level_label: Label = Label.new()
 	var _test_button: Button = Button.new()
 
 	func _init(
@@ -915,15 +957,6 @@ class MicTest:
 		hint.add_theme_color_override("font_color", Color(SYSTEM_COLOR))
 		add_child(hint)
 
-		_meter.custom_minimum_size = Vector2(0, 24)
-		_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var meter_row: HBoxContainer = HBoxContainer.new()
-		meter_row.add_child(_meter)
-		_level_label.custom_minimum_size = Vector2(90, 0)
-		_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		meter_row.add_child(_level_label)
-		add_child(meter_row)
-
 		_test_button.text = "Start microphone test"
 		_test_button.toggle_mode = true
 		_test_button.custom_minimum_size = Vector2(0, 44)
@@ -931,11 +964,7 @@ class MicTest:
 		add_child(_test_button)
 
 	func _process(_delta: float) -> void:
-		var values: Dictionary = _config_editor.serialize()
-		_apply.call(values)
-		var level: float = _client.get_input_level()
-		_meter.set_levels(level, values["voice_threshold"])
-		_level_label.text = "%d dB" % roundi(level) if level > LevelMeter.MIN_DB else "no input"
+		_apply.call(_config_editor.serialize())
 
 	# A stacked popup (e.g. a poke) takes the page out of the tree for a while, so the test
 	# resumes when it comes back.
@@ -952,30 +981,51 @@ class MicTest:
 		_test_button.text = "Stop microphone test" if pressed else "Start microphone test"
 
 
-## A horizontal dB meter with a marker at the voice activation threshold.
+## The microphone level, drawn behind the voice activation threshold slider it's added to.
 class LevelMeter:
 	extends Control
 
 	const MIN_DB: float = -80.0
+	# Taller than a plain slider, so the bar is easy to see behind the handle.
+	const HEIGHT: float = 32.0
 	const ACTIVE_COLOR: Color = Color("#4fc3f7")
 	const INACTIVE_COLOR: Color = Color("#6b7480")
 	const BACKGROUND_COLOR: Color = Color(1, 1, 1, 0.08)
+	const CORNER_RADIUS: int = 4
 
-	var _level: float = MIN_DB
-	var _threshold: float = MIN_DB
+	var _client: Node
+	var _background_style: StyleBoxFlat = _rounded_box(BACKGROUND_COLOR)
+	var _level_style: StyleBoxFlat = _rounded_box(ACTIVE_COLOR)
 
-	func set_levels(level: float, threshold: float) -> void:
-		_level = level
-		_threshold = threshold
+	func _init(client: Node) -> void:
+		_client = client
+		show_behind_parent = true
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	func _process(_delta: float) -> void:
 		queue_redraw()
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
-		var level_width: float = size.x * _fraction(_level)
-		var color: Color = ACTIVE_COLOR if _level >= _threshold else INACTIVE_COLOR
-		draw_rect(Rect2(0, 0, level_width, size.y), color)
-		var threshold_x: float = size.x * _fraction(_threshold)
-		draw_line(Vector2(threshold_x, 0), Vector2(threshold_x, size.y), Color.WHITE, 2.0)
+		var slider: HSlider = get_parent()
+		var level: float = _client.get_input_level()
+		draw_style_box(_background_style, Rect2(Vector2.ZERO, size))
+		# Same mapping as the slider's handle, so the bar reaches the handle right at the threshold.
+		var grabber_width: float = slider.get_theme_icon("grabber").get_width()
+		var start: float = grabber_width / 2.0
+		var span: float = size.x - grabber_width
+		if slider.get_theme_constant("center_grabber"):
+			start = 0.0
+			span = size.x
+		var fraction: float = clampf(
+			(level - slider.min_value) / (slider.max_value - slider.min_value), 0.0, 1.0
+		)
+		if fraction > 0.0:
+			_level_style.bg_color = ACTIVE_COLOR if level >= slider.value else INACTIVE_COLOR
+			draw_style_box(_level_style, Rect2(0, 0, start + span * fraction, size.y))
 
-	func _fraction(db: float) -> float:
-		return clampf((db - MIN_DB) / -MIN_DB, 0.0, 1.0)
+	static func _rounded_box(color: Color) -> StyleBoxFlat:
+		var style: StyleBoxFlat = StyleBoxFlat.new()
+		style.bg_color = color
+		style.set_corner_radius_all(CORNER_RADIUS)
+		return style
