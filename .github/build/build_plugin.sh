@@ -69,7 +69,8 @@ if [[ "$PLATFORM" != "any" ]]; then
 	esac
 	CRATE="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$SRC/rust/Cargo.toml" | head -1)"
 	LIB="lib$CRATE.so"
-	cargo build --release --target "$TRIPLE" --manifest-path "$SRC/rust/Cargo.toml"
+	# From the crate dir, so cargo reads the crate's .cargo/config.toml.
+	(cd "$SRC/rust" && cargo build --release --target "$TRIPLE")
 
 	mkdir -p "$STAGE/lib"
 	cp "$SRC/rust/target/$TRIPLE/release/$LIB" "$STAGE/lib/"
