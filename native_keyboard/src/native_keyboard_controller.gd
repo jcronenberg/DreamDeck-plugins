@@ -5,7 +5,7 @@ extends PluginControllerBase
 
 const PLUGIN_NAME: String = "Native Keyboard"
 
-var _device: NativeKeyboardDevice = NativeKeyboardDevice.new()
+var _device: RefCounted = NativeKeyboardNative.new_device()
 var _registered: bool = false
 
 

@@ -1,0 +1,93 @@
+name: Static checks
+
+on: [push, pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}|${{ github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gd_checks:
+    name: GDScript checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Scony/godot-gdscript-toolkit@master
+      - name: Formatting checks
+        run: gdformat --diff .
+      - name: Linting checks
+        run: gdlint .
+
+  native_plugins:
+    name: List GDExtension plugins
+    runs-on: ubuntu-latest
+    outputs:
+      plugins: ${{ steps.list.outputs.plugins }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: list
+        run: echo "plugins=$(ls -d */rust | cut -d/ -f1 | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  rust_checks:
+    name: Rust checks for ${{ matrix.plugin }}
+    needs: native_plugins
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: ${{ fromJSON(needs.native_plugins.outputs.plugins) }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Install toolchain
+        run: rustup toolchain install stable --component rustfmt clippy
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ${{ matrix.plugin }}/rust/target/
+          key: static-${{ matrix.plugin }}-cargo-${{ hashFiles(format('{0}/rust/Cargo.lock', matrix.plugin)) }}
+      - name: Formatting checks
+        run: cargo fmt --all -- --check
+        working-directory: ${{ matrix.plugin }}/rust
+      - name: Cargo clippy
+        run: cargo clippy -- --no-deps -D warnings
+        working-directory: ${{ matrix.plugin }}/rust
+
+  spell_checks:
+    name: Spell checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: codespell-project/actions-codespell@v2
+        with:
+          skip: godottpd,Cargo.lock
+          ignore_words_list: couldn
+
+  version_bump:
+    name: Version bump check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Warn about changed plugins without a version bump
+        run: |
+          base="$(git merge-base "origin/$GITHUB_BASE_REF" HEAD)"
+          version() { python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))'; }
+          for plugin_json in */plugin.json; do
+            plugin="${plugin_json%/plugin.json}"
+            git diff --quiet "$base" HEAD -- "$plugin" && continue
+            old="$(git show "$base:$plugin_json" 2> /dev/null | version || true)"
+            new="$(version < "$plugin_json")"
+            if [[ -n "$old" && "$old" == "$new" ]]; then
+              echo "::warning file=$plugin_json::$plugin changed but is still version $new, so it won't be released"
+            fi
+          done

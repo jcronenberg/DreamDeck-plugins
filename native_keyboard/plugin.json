@@ -3,5 +3,6 @@
   "description": "Makes the on-screen keyboard type natively through a virtual keyboard device, so it works in every application, not only DreamDeck.\nRequires write access to /dev/uinput and a US keyboard layout on the system.",
   "allow_os": ["Linux"],
   "version": "0.1.0",
-  "min_api_version": "0.1.0"
+  "min_api_version": "0.1.0",
+  "platforms": ["linux.x86_64"]
 }

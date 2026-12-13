@@ -4,5 +4,6 @@
   "icon_path": "assets/touch.png",
   "allow_os": ["Linux", "FreeBSD"],
   "version": "0.1.0",
-  "min_api_version": "0.1.0"
+  "min_api_version": "0.1.0",
+  "platforms": ["linux.x86_64"]
 }

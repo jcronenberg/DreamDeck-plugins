@@ -1,0 +1,9 @@
+; Stub project that plugin packs are exported from. Keep config/features at the Godot version
+; DreamDeck uses.
+
+config_version=5
+
+[application]
+
+config/name="DreamDeck plugin build"
+config/features=PackedStringArray("4.7")

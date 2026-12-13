@@ -13,7 +13,7 @@ signal grab_state_changed(grabbed: bool)
 
 const PLUGIN_NAME = "Touch"
 
-var _grab_touch_devices_script: GrabTouchDevice = null  # Touch device grabber.
+var _grab_touch_devices_script: Node = null  # Touch device grabber.
 var _x_coord: float = -1  # Absolute X coordinate.
 var _y_coord: float = -1  # Absolute Y coordinate.
 var _x_diff: float = 0  # X coordinate delta to previous.
@@ -42,7 +42,7 @@ func _init() -> void:
 func _ready() -> void:
 	super()
 
-	_grab_touch_devices_script = GrabTouchDevice.new()
+	_grab_touch_devices_script = TouchNative.new_device()
 	add_child(_grab_touch_devices_script)
 
 	get_tree().get_root().connect("size_changed", _on_main_window_resized)

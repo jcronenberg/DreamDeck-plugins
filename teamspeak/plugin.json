@@ -4,5 +4,6 @@
   "icon_path": "icons/teamspeak.svg",
   "allow_os": ["Linux"],
   "version": "0.1.0",
-  "min_api_version": "0.1.0"
+  "min_api_version": "0.1.0",
+  "platforms": ["linux.x86_64"]
 }

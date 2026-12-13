@@ -35,7 +35,7 @@ const BUTTON_PADDING: int = 5
 # Width-to-height ratio below which the channel list goes above the chat.
 const PORTRAIT_ASPECT: float = 0.9
 
-var _client: TeamSpeakClient
+var _client: Node
 var _identity: String = ""
 var _status: Status = Status.DISCONNECTED
 var _snapshot: Dictionary = {}
@@ -140,7 +140,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	_client = TeamSpeakClient.new()
+	_client = TeamSpeakNative.new_client()
 	add_child(_client)
 	_client.status_changed.connect(_on_status_changed)
 	_client.tree_changed.connect(_on_tree_changed)
@@ -224,8 +224,8 @@ func handle_config() -> void:
 
 
 func edit_config() -> void:
-	_refresh_device_list("input_device", TeamSpeakClient.list_input_devices())
-	_refresh_device_list("output_device", TeamSpeakClient.list_output_devices())
+	_refresh_device_list("input_device", TeamSpeakNative.list_input_devices())
+	_refresh_device_list("output_device", TeamSpeakNative.list_output_devices())
 
 	var config_editor: Config.ConfigEditor = config.generate_editor()
 	var page: VBoxContainer = VBoxContainer.new()
@@ -300,7 +300,7 @@ func _load_identity() -> void:
 	if FileAccess.file_exists(path):
 		_identity = FileAccess.get_file_as_string(path).strip_edges()
 	if _identity.is_empty():
-		_identity = TeamSpeakClient.create_identity()
+		_identity = TeamSpeakNative.create_identity()
 		_save_identity()
 
 
@@ -869,7 +869,7 @@ func _send_message() -> void:
 class MicTest:
 	extends VBoxContainer
 
-	var _client: TeamSpeakClient
+	var _client: Node
 	var _config_editor: Config.ConfigEditor
 	var _apply: Callable
 	var _restore: Callable
@@ -878,10 +878,7 @@ class MicTest:
 	var _test_button: Button = Button.new()
 
 	func _init(
-		client: TeamSpeakClient,
-		config_editor: Config.ConfigEditor,
-		apply: Callable,
-		restore: Callable
+		client: Node, config_editor: Config.ConfigEditor, apply: Callable, restore: Callable
 	) -> void:
 		_client = client
 		_config_editor = config_editor

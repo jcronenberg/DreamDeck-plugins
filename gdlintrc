@@ -1,0 +1,8 @@
+excluded_directories: !!set
+  .git: null
+  addons: null
+  addon_submodules: null
+  godottpd: null
+
+max-line-length: 120
+max-file-lines: 2000

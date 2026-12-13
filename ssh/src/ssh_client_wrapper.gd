@@ -89,14 +89,14 @@ var _key: SSHKey:
 		if _client:
 			apply_key_to_client()
 # Internal [SSHClient].
-var _client: SSHClient = SSHClient.new()
+var _client: RefCounted = SSHNative.new_client()
 # Internal config.
 var _config: Config = _generate_default_client_config()
 
 
 ## Only use this to call functions on the client.
 ## To configure the client, use the properties of this wrapper.
-func get_client() -> SSHClient:
+func get_client() -> RefCounted:
 	return _client
 
 
