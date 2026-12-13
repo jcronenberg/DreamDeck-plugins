@@ -11,6 +11,17 @@ const REQUEST_TIMEOUT: float = 20.0
 # Longer waits get reported to the callback as a 429 instead of stalling the queue
 const MAX_RATE_LIMIT_WAIT: float = 30.0
 const MAX_RATE_LIMIT_RETRIES: int = 3
+# Messages for error reasons and response codes, checked in this order.
+const _REASON_TEXTS: Dictionary[String, String] = {
+	"NO_ACTIVE_DEVICE":
+	"No active device. Start playback on a device or pick one in the Spotify panel.",
+	"PREMIUM_REQUIRED": "This needs Spotify Premium.",
+}
+const _RESPONSE_CODE_TEXTS: Dictionary[int, String] = {
+	0: "Couldn't reach Spotify.",
+	HTTPClient.RESPONSE_UNAUTHORIZED: "Spotify rejected the login, try authenticating again.",
+	HTTPClient.RESPONSE_TOO_MANY_REQUESTS: "Spotify's request limit was reached, try again later.",
+}
 
 var _controller: SpotifyController
 var _queue: Array[Request] = []
@@ -86,17 +97,10 @@ static func error_text(response_code: int, data: Variant) -> String:
 	if typeof(data) == TYPE_DICTIONARY and typeof(data.get("error")) == TYPE_DICTIONARY:
 		reason = str(data["error"].get("reason", ""))
 		message = str(data["error"].get("message", ""))
-	if reason == "NO_ACTIVE_DEVICE":
-		return "No active device. Start playback on a device or pick one in the Spotify panel."
-	if reason == "PREMIUM_REQUIRED":
-		return "This needs Spotify Premium."
-	match response_code:
-		0:
-			return "Couldn't reach Spotify."
-		HTTPClient.RESPONSE_UNAUTHORIZED:
-			return "Spotify rejected the login, try authenticating again."
-		HTTPClient.RESPONSE_TOO_MANY_REQUESTS:
-			return "Spotify's request limit was reached, try again later."
+	if _REASON_TEXTS.has(reason):
+		return _REASON_TEXTS[reason]
+	if _RESPONSE_CODE_TEXTS.has(response_code):
+		return _RESPONSE_CODE_TEXTS[response_code]
 	if not message.is_empty():
 		return "Spotify: %s" % message
 	return "Request failed (%d)." % response_code

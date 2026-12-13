@@ -72,7 +72,9 @@ jobs:
 
   release:
     name: Publish releases
-    needs: build
+    needs: [plan, build]
+    # Publishes what did build, so one failing plugin doesn't hold back the others.
+    if: ${{ !cancelled() && needs.plan.outputs.empty == 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

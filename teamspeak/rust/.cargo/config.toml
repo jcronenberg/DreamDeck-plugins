@@ -1,0 +1,3 @@
+[env]
+# audiopus_sys builds Opus from source without a system libopus, and its CMakeLists predates what CMake 4 accepts.
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
