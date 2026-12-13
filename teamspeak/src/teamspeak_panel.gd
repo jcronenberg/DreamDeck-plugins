@@ -62,6 +62,7 @@ var _url_tag_regex: RegEx = RegEx.create_from_string("(?i)\\[/?url[^\\]]*\\]")
 @onready var _mute_button: Button = %MuteButton
 @onready var _deafen_button: Button = %DeafenButton
 @onready var _connect_button: Button = %ConnectButton
+@onready var _settings_button: Button = %SettingsButton
 @onready var _body: BoxContainer = %Body
 @onready var _channel_list: VBoxContainer = %ChannelList
 @onready var _chat_tabs: TabContainer = %ChatTabs
@@ -158,6 +159,7 @@ func _ready() -> void:
 	_mute_button.toggled.connect(_on_mute_button_toggled)
 	_deafen_button.toggled.connect(_on_deafen_button_toggled)
 	_connect_button.pressed.connect(_on_connect_button_pressed)
+	_settings_button.pressed.connect(_on_settings_button_pressed)
 	_pad_button(_send_button)
 	_send_button.pressed.connect(_send_message)
 	_message_edit.text_submitted.connect(func(_text: String) -> void: _send_message())
@@ -475,6 +477,17 @@ func _on_connect_button_pressed() -> void:
 		_connect()
 	else:
 		_client.disconnect_from_server()
+
+
+# Through the coordinator, like edit mode, so the popup gets the panel's title.
+func _on_settings_button_pressed() -> void:
+	var node: Node = get_parent()
+	while node and not node is LayoutPanel:
+		node = node.get_parent()
+	if node:
+		PluginCoordinator.edit_panel(node as LayoutPanel)
+	else:
+		edit_config()
 
 
 func _on_mute_button_toggled(pressed: bool) -> void:
