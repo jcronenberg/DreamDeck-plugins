@@ -14,6 +14,8 @@ const SPEAKER_OFF_ICON: Texture2D = preload("res://plugins/teamspeak/icons/speak
 const CHANNEL_ICON: Texture2D = preload("res://plugins/teamspeak/icons/channel.svg")
 const TALKING_ICON: Texture2D = preload("res://plugins/teamspeak/icons/talking.svg")
 const IDLE_ICON: Texture2D = preload("res://plugins/teamspeak/icons/idle.svg")
+const CONNECT_ICON: Texture2D = preload("res://plugins/teamspeak/icons/connect.svg")
+const DISCONNECT_ICON: Texture2D = preload("res://plugins/teamspeak/icons/disconnect.svg")
 
 const IDENTITY_FILE: String = "identity.txt"
 const STATE_FILE: String = "state.json"
@@ -156,7 +158,6 @@ func _ready() -> void:
 	_mute_button.toggled.connect(_on_mute_button_toggled)
 	_deafen_button.toggled.connect(_on_deafen_button_toggled)
 	_connect_button.pressed.connect(_on_connect_button_pressed)
-	_pad_button(_connect_button)
 	_pad_button(_send_button)
 	_send_button.pressed.connect(_send_message)
 	_message_edit.text_submitted.connect(func(_text: String) -> void: _send_message())
@@ -464,7 +465,9 @@ func _update_status_label(message: String) -> void:
 		tooltip += "\nOnline list: " + _query_error
 	_status_label.text = text
 	_status_label.tooltip_text = tooltip
-	_connect_button.text = "Connect" if _status == Status.DISCONNECTED else "Disconnect"
+	var disconnected: bool = _status == Status.DISCONNECTED
+	_connect_button.icon = CONNECT_ICON if disconnected else DISCONNECT_ICON
+	_connect_button.tooltip_text = "Connect" if disconnected else "Disconnect"
 
 
 func _on_connect_button_pressed() -> void:
