@@ -37,6 +37,12 @@ if [[ -z "$VERSION" ]]; then
 	exit 1
 fi
 GODOT_MINOR="$("$GODOT" --version | tail -1 | cut -d. -f1-2)"
+# The release plan takes the Godot version from project.godot, so a mismatch would mislabel builds.
+PROJECT_MINOR="$(sed -n 's|^config/features=PackedStringArray("\([0-9]*\.[0-9]*\)".*|\1|p' "$BUILD_DIR/project.godot")"
+if [[ "$GODOT_MINOR" != "$PROJECT_MINOR" ]]; then
+	echo "Godot is $GODOT_MINOR but config/features in $BUILD_DIR/project.godot is $PROJECT_MINOR" >&2
+	exit 1
+fi
 
 if [[ "$PLATFORM" == "any" ]]; then
 	if [[ -d "$SRC/rust" ]]; then
