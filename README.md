@@ -36,6 +36,11 @@ Rust, otherwise e.g. `linux.x86_64`; `windows.x86_64` cross-compiles and needs M
 `plugins/` so the installed copy is used, then install the zip with "Install from file" in DreamDeck's plugin
 browser.
 
+Such test builds get a version like `1.2.3-dev.<commit>`, with `.dirty` if the plugin had uncommitted changes.
+DreamDeck ranks it below `1.2.3`, so it offers the release as an update once it's out. Only the release workflow
+builds with `--release`, which keeps the version from `plugin.json` as it is. That version has to be plain numbers
+like `1.2.3`.
+
 ## Conventions
 
 ### Plugin layout

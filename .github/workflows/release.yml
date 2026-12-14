@@ -38,6 +38,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       matrix: ${{ needs.plan.outputs.matrix }}
+      release: true
 
   release:
     name: Publish releases
@@ -60,6 +61,11 @@ jobs:
             base="${plugin_json%-plugin.json}"
             plugin="${base%-*}"
             version="${base##*-}"
+            if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+              echo "::error::Not releasing $base, its version isn't like 1.2.3"
+              failed=1
+              continue
+            fi
             tag="$plugin-v$version"
             if ! gh release view "$tag" > /dev/null 2>&1; then
               name="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugin_name"])' "$plugin_json")"
@@ -67,6 +73,7 @@ jobs:
             fi
             gh release upload "$tag" --clobber "$base"-*
           done
+          exit "${failed:-0}"
 
   index:
     name: Update index.json

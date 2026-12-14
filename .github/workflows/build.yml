@@ -13,6 +13,10 @@ on:
         description: Upload only the plugin zip, unzipped, instead of everything a release needs
         type: boolean
         default: false
+      release:
+        description: Build with the plain version from plugin.json, without the test build suffix
+        type: boolean
+        default: false
 
 env:
   # Keep major.minor in sync with config/features in .github/build/project.godot and with DreamDeck.
@@ -55,7 +59,8 @@ jobs:
       - name: Build
         id: build
         run: |
-          .github/build/build_plugin.sh "${{ matrix.plugin }}" "${{ matrix.platform }}" out
+          .github/build/build_plugin.sh ${{ inputs.release && '--release' || '' }} \
+            "${{ matrix.plugin }}" "${{ matrix.platform }}" out
           echo "zip=$(ls out/*.zip)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: inputs.zip_only
