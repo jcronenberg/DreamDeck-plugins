@@ -28,6 +28,8 @@ const ERROR_COLOR: String = "#e05555"
 const OWN_NAME_COLOR: Color = Color("#ffd479")
 # Tabs before this index are Server and Channel, which can't be closed.
 const FIRST_PRIVATE_TAB: int = 2
+# Part of the panel the channel list takes until the split is dragged, the chat gets the rest.
+const DEFAULT_CHANNEL_LIST_SHARE: float = 0.4
 # Volume slider range, 1.0 is unchanged.
 const MAX_CLIENT_VOLUME: float = 2.0
 # Upper limit of the microphone and output volume settings, in percent.
@@ -70,6 +72,8 @@ var _talking: Dictionary = {}  # client id -> true
 var _input_muted: bool = false
 var _output_muted: bool = false
 var _volumes: Dictionary = {}  # client uid -> volume
+# Channel list share of the split per orientation, "landscape" or "portrait".
+var _channel_list_shares: Dictionary = {}
 var _connect_settings: Array = []
 var _devices: Array = []
 # Private chat tabs by the other client's uid.
@@ -84,8 +88,10 @@ var _url_tag_regex: RegEx = RegEx.create_from_string("(?i)\\[/?url[^\\]]*\\]")
 @onready var _deafen_button: Button = %DeafenButton
 @onready var _connect_button: Button = %ConnectButton
 @onready var _settings_button: Button = %SettingsButton
-@onready var _body: BoxContainer = %Body
+@onready var _body: SplitContainer = %Body
+@onready var _channel_scroll: ScrollContainer = %ChannelScroll
 @onready var _channel_list: VBoxContainer = %ChannelList
+@onready var _chat_box: VBoxContainer = %ChatBox
 @onready var _chat_tabs: TabContainer = %ChatTabs
 @onready var _message_edit: LineEdit = %MessageEdit
 @onready var _send_button: Button = %SendButton
@@ -219,13 +225,14 @@ func _ready() -> void:
 	_send_button.pressed.connect(_send_message)
 	_message_edit.text_submitted.connect(func(_text: String) -> void: _send_message())
 	_chat_tabs.tab_changed.connect(_on_chat_tab_changed)
-	_chat_tabs.get_tab_bar().tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_ACTIVE_ONLY
 	_chat_tabs.get_tab_bar().tab_close_pressed.connect(_on_chat_tab_close_pressed)
-	resized.connect(_update_layout)
-	_update_layout()
+	_update_tab_close_button(_chat_tabs.current_tab)
 
 	_load_identity()
 	_load_state()
+	_body.drag_ended.connect(_save_split, CONNECT_DEFERRED)
+	resized.connect(_update_layout)
+	_update_layout()
 	_mute_button.set_pressed_no_signal(_input_muted)
 	_deafen_button.set_pressed_no_signal(_output_muted)
 	_update_mute_icons()
@@ -407,6 +414,9 @@ func _load_state() -> void:
 	_input_muted = state.get("input_muted", false)
 	_output_muted = state.get("output_muted", false)
 	_volumes = state.get("volumes", {})
+	var shares: Variant = state.get("channel_list_shares")
+	if shares is Dictionary:
+		_channel_list_shares = shares
 
 
 func _save_state() -> void:
@@ -415,9 +425,21 @@ func _save_state() -> void:
 	if not file:
 		push_error("TeamSpeak: Failed to save state: ", FileAccess.get_open_error())
 		return
-	file.store_string(
-		JSON.stringify(
-			{"input_muted": _input_muted, "output_muted": _output_muted, "volumes": _volumes}, "\t"
+	(
+		file
+		. store_string(
+			(
+				JSON
+				. stringify(
+					{
+						"input_muted": _input_muted,
+						"output_muted": _output_muted,
+						"volumes": _volumes,
+						"channel_list_shares": _channel_list_shares,
+					},
+					"\t"
+				)
+			)
 		)
 	)
 
@@ -667,6 +689,33 @@ func _pad_button(button: Button) -> void:
 
 func _update_layout() -> void:
 	_body.vertical = size.x < size.y * PORTRAIT_ASPECT
+	_apply_split()
+
+
+func _split_orientation() -> String:
+	return "portrait" if _body.vertical else "landscape"
+
+
+# Kept as stretch ratios rather than a pixel offset, so the split scales with the panel.
+func _apply_split() -> void:
+	var share: float = clampf(
+		_channel_list_shares.get(_split_orientation(), DEFAULT_CHANNEL_LIST_SHARE), 0.0, 1.0
+	)
+	_channel_scroll.size_flags_stretch_ratio = share
+	_chat_box.size_flags_stretch_ratio = 1.0 - share
+	_body.split_offsets = PackedInt32Array([0])
+
+
+# Deferred after a drag, so the children are laid out at the dragged position.
+func _save_split() -> void:
+	var axis: int = 1 if _body.vertical else 0
+	var channel_list_length: float = _channel_scroll.size[axis]
+	var total: float = channel_list_length + _chat_box.size[axis]
+	if total <= 0.0:
+		return
+	_channel_list_shares[_split_orientation()] = channel_list_length / total
+	_apply_split()
+	_save_state()
 
 
 #endregion
@@ -988,11 +1037,19 @@ func _on_chat_tab_changed(index: int) -> void:
 	var tab: RichTextLabel = _chat_tabs.get_tab_control(index)
 	_unread.erase(tab)
 	_update_tab_title(tab)
+	_update_tab_close_button(index)
+
+
+# The close button policy is for the whole tab bar, which only shows it on the active tab.
+func _update_tab_close_button(index: int) -> void:
+	var tab_bar: TabBar = _chat_tabs.get_tab_bar()
+	if index >= FIRST_PRIVATE_TAB:
+		tab_bar.tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_ACTIVE_ONLY
+	else:
+		tab_bar.tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_NEVER
 
 
 func _on_chat_tab_close_pressed(index: int) -> void:
-	if index < FIRST_PRIVATE_TAB:
-		return
 	var tab: RichTextLabel = _chat_tabs.get_tab_control(index)
 	_private_tabs.erase(tab.get_meta("uid"))
 	_unread.erase(tab)
