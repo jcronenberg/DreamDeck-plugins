@@ -135,6 +135,7 @@ fn talk(speaker: &mut Client, listener: &mut Client, seconds: f32, amplitude: f3
             2,
             listener.settings.output_muted(),
             1.0,
+            1.0,
         );
         energy += out.iter().map(|s| (*s as f64).powi(2)).sum::<f64>();
         count += out.len();

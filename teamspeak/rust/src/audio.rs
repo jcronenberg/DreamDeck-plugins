@@ -50,6 +50,7 @@ pub struct AudioSettings {
     loopback: AtomicBool,
     input_gain: AtomicU32,
     output_volume: AtomicU32,
+    sound_volume: AtomicU32,
 }
 
 impl Default for AudioSettings {
@@ -64,6 +65,7 @@ impl Default for AudioSettings {
             loopback: AtomicBool::new(false),
             input_gain: AtomicU32::new(1.0_f32.to_bits()),
             output_volume: AtomicU32::new(1.0_f32.to_bits()),
+            sound_volume: AtomicU32::new(1.0_f32.to_bits()),
         }
     }
 }
@@ -125,6 +127,14 @@ impl AudioSettings {
     }
     pub fn set_output_volume(&self, volume: f32) {
         self.output_volume
+            .store(volume.max(0.0).to_bits(), Ordering::Relaxed);
+    }
+    /// Volume of the notification sounds, separate from [`Self::output_volume`]; 1.0 is unchanged.
+    pub fn sound_volume(&self) -> f32 {
+        f32::from_bits(self.sound_volume.load(Ordering::Relaxed))
+    }
+    pub fn set_sound_volume(&self, volume: f32) {
+        self.sound_volume
             .store(volume.max(0.0).to_bits(), Ordering::Relaxed);
     }
 }
@@ -303,11 +313,13 @@ fn level_db(samples: &[f32]) -> f32 {
     (10.0 * mean_square.log10()).max(SILENCE_DB)
 }
 
-/// Decodes and mixes incoming voice, with a volume per client.
+/// Decodes and mixes incoming voice, with a volume per client, and notification sounds.
 pub struct Playback {
     handler: AudioHandler<ClientId>,
     volumes: HashMap<ClientId, f32>,
     loopback: LoopbackBuffer,
+    /// Mono samples of the notification sounds still to play.
+    sounds: VecDeque<f32>,
     mix: Vec<f32>,
 }
 
@@ -317,6 +329,7 @@ impl Playback {
             handler: AudioHandler::new(),
             volumes: HashMap::new(),
             loopback,
+            sounds: VecDeque::new(),
             mix: Vec::new(),
         }
     }
@@ -354,9 +367,34 @@ impl Playback {
         self.handler.reset();
     }
 
+    /// Mixes `samples` (48 kHz mono) over whatever sound is still playing.
+    pub fn play_sound(&mut self, samples: &[f32]) {
+        for (queued, sample) in self.sounds.iter_mut().zip(samples) {
+            *queued += sample;
+        }
+        let queued = self.sounds.len();
+        self.sounds.extend(samples.iter().skip(queued));
+    }
+
+    pub fn sound_remaining(&self) -> usize {
+        self.sounds.len()
+    }
+
+    pub fn clear_sounds(&mut self) {
+        self.sounds.clear();
+    }
+
     /// Mixes the next samples into `out`, which has `channels` interleaved channels.
-    /// Others' voices are left out while deafened, the microphone test still plays.
-    pub fn fill(&mut self, out: &mut [f32], channels: usize, deafened: bool, volume: f32) {
+    /// Others' voices are left out while deafened, the microphone test and sounds still play.
+    /// `volume` applies to voices and the microphone test, `sound_volume` to the sounds.
+    pub fn fill(
+        &mut self,
+        out: &mut [f32],
+        channels: usize,
+        deafened: bool,
+        volume: f32,
+        sound_volume: f32,
+    ) {
         let frames = out.len() / channels.max(1);
         self.mix.clear();
         self.mix.resize(frames * PLAYBACK_CHANNELS, 0.0);
@@ -372,6 +410,16 @@ impl Playback {
                 stereo[0] += sample;
                 stereo[1] += sample;
             }
+        }
+        for sample in &mut self.mix {
+            *sample *= volume;
+        }
+        for stereo in self.mix.chunks_mut(PLAYBACK_CHANNELS) {
+            let Some(sample) = self.sounds.pop_front() else {
+                break;
+            };
+            stereo[0] += sample * sound_volume;
+            stereo[1] += sample * sound_volume;
         }
 
         for (frame, stereo) in out
@@ -390,7 +438,7 @@ impl Playback {
             }
         }
         for sample in out.iter_mut() {
-            *sample = (*sample * volume).clamp(-1.0, 1.0);
+            *sample = sample.clamp(-1.0, 1.0);
         }
     }
 }
@@ -653,6 +701,7 @@ fn build_output(
                     channels,
                     settings.output_muted(),
                     settings.output_volume(),
+                    settings.sound_volume(),
                 );
             },
             output_error(failed),
@@ -669,6 +718,7 @@ fn build_output(
                         channels,
                         settings.output_muted(),
                         settings.output_volume(),
+                        settings.sound_volume(),
                     );
                     for (dst, src) in data.iter_mut().zip(buffer.iter()) {
                         *dst = (src * i16::MAX as f32) as i16;
@@ -794,12 +844,33 @@ mod loopback_tests {
         );
 
         let mut out = vec![0.0; FRAME_SIZE * 2 * 10];
-        playback.fill(&mut out, 2, true, 1.0);
+        playback.fill(&mut out, 2, true, 1.0, 1.0);
         let rms = (out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32).sqrt();
         assert!(
             rms > 0.1,
             "loopback should be audible even when muted and deafened, rms {rms}"
         );
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    use super::*;
+
+    #[test]
+    fn sounds_play_while_deafened_with_their_own_volume() {
+        let mut playback = Playback::new(LoopbackBuffer::default());
+        playback.play_sound(&[0.5; 4]);
+        // A second sound mixes with the first instead of queueing after it.
+        playback.play_sound(&[0.1; 6]);
+        assert_eq!(playback.sound_remaining(), 6);
+
+        let mut out = vec![0.0; 2 * 8];
+        // The output volume doesn't apply to sounds.
+        playback.fill(&mut out, 2, true, 4.0, 0.5);
+        let left: Vec<f32> = out.chunks(2).map(|frame| frame[0]).collect();
+        assert_eq!(left, [0.3, 0.3, 0.3, 0.3, 0.05, 0.05, 0.0, 0.0]);
+        assert_eq!(playback.sound_remaining(), 0);
     }
 }
 
@@ -831,7 +902,7 @@ mod volume_tests {
         let mut playback = Playback::new(loopback);
         capture.push_samples(tone());
         let mut out = vec![0.0; FRAME_SIZE * 2 * 10];
-        playback.fill(&mut out, 2, false, volume);
+        playback.fill(&mut out, 2, false, volume, 1.0);
         rms(&out)
     }
 

@@ -32,6 +32,8 @@ const FIRST_PRIVATE_TAB: int = 2
 const MAX_CLIENT_VOLUME: float = 2.0
 # Upper limit of the microphone and output volume settings, in percent.
 const MAX_VOLUME_PERCENT: int = 400
+# Upper limit of the sound volume setting, in percent. The sounds peak at 30%, so they can't clip.
+const MAX_SOUND_VOLUME_PERCENT: int = 300
 # Space between a text button's text and its edges.
 const BUTTON_PADDING: int = 5
 # Width-to-height ratio below which the channel list goes above the chat.
@@ -45,6 +47,7 @@ const SETTINGS_PAGES: Dictionary = {
 		"output_device",
 		"input_volume",
 		"output_volume",
+		"sound_volume",
 		"voice_threshold",
 		"noise_suppression",
 	],
@@ -117,7 +120,15 @@ func _init() -> void:
 		100,
 		0,
 		MAX_VOLUME_PERCENT,
-		"Volume of everything you hear."
+		"Volume of everyone you hear."
+	)
+	config.add_int_slider(
+		"Sound volume (%)",
+		"sound_volume",
+		100,
+		0,
+		MAX_SOUND_VOLUME_PERCENT,
+		"Volume of the notification sounds, e.g. mute, messages and channel joins."
 	)
 	config.add_float_slider(
 		"Voice activation threshold (dB)",
@@ -334,6 +345,7 @@ func _apply_audio_settings(values: Dictionary) -> void:
 	_client.set_noise_suppression(values["noise_suppression"])
 	_client.set_input_gain(clampi(values["input_volume"], 0, MAX_VOLUME_PERCENT) / 100.0)
 	_client.set_output_volume(clampi(values["output_volume"], 0, MAX_VOLUME_PERCENT) / 100.0)
+	_client.set_sound_volume(clampi(values["sound_volume"], 0, MAX_SOUND_VOLUME_PERCENT) / 100.0)
 	# Reopening the devices interrupts audio, so only when they change.
 	var devices: Array = [values["input_device"], values["output_device"]]
 	if devices != _devices:
@@ -412,7 +424,12 @@ func _save_state() -> void:
 
 
 func _on_status_changed(state: int, message: String) -> void:
+	var was_connected: bool = _status == Status.CONNECTED
 	_status = state as Status
+	if _status == Status.CONNECTED and not was_connected:
+		_client.play_sound("connect")
+	elif was_connected and _status != Status.CONNECTED:
+		_client.play_sound("disconnect")
 	if _status == Status.CONNECTED:
 		# Polling stops while connected, so the list would go stale.
 		_online = {}
@@ -425,10 +442,46 @@ func _on_status_changed(state: int, message: String) -> void:
 
 
 func _on_tree_changed(snapshot: Dictionary) -> void:
+	_play_channel_sounds(_snapshot, snapshot)
 	_snapshot = snapshot
 	_rebuild_channel_list()
 	_update_status_label("")
 	_update_private_tab_titles()
+
+
+func _play_channel_sounds(old: Dictionary, new: Dictionary) -> void:
+	var own_id: int = new.get("own_client_id", -1)
+	# Nothing to compare on the first snapshot after connecting.
+	if own_id == -1 or old.get("own_client_id", -1) != own_id:
+		return
+	var old_channel: int = _client_channel(old, own_id)
+	var new_channel: int = _client_channel(new, own_id)
+	if old_channel == -1 or new_channel == -1:
+		return
+	if new_channel != old_channel:
+		_client.play_sound("channel_switch")
+		return
+	var before: Dictionary = _channel_members(old, old_channel)
+	var after: Dictionary = _channel_members(new, new_channel)
+	if after.keys().any(func(id: int) -> bool: return not before.has(id)):
+		_client.play_sound("join")
+	elif before.keys().any(func(id: int) -> bool: return not after.has(id)):
+		_client.play_sound("leave")
+
+
+func _channel_members(snapshot: Dictionary, channel_id: int) -> Dictionary:
+	var members: Dictionary = {}
+	for client: Dictionary in snapshot.get("clients", []):
+		if client["channel"] == channel_id:
+			members[client["id"]] = true
+	return members
+
+
+func _client_channel(snapshot: Dictionary, client_id: int) -> int:
+	for client: Dictionary in snapshot.get("clients", []):
+		if client["id"] == client_id:
+			return client["channel"]
+	return -1
 
 
 func _on_online_list_changed(snapshot: Dictionary) -> void:
@@ -471,7 +524,10 @@ func _on_text_message_received(
 				tab = _get_private_tab(target["uid"], target["name"])
 			else:
 				tab = _get_private_tab(from_uid, from_name)
-	_append_message(tab, from_name, text, from_id == _own_client_id())
+	var is_own: bool = from_id == _own_client_id()
+	_append_message(tab, from_name, text, is_own)
+	if not is_own:
+		_client.play_sound("message")
 
 
 func _on_client_notice(text: String) -> void:
@@ -480,6 +536,7 @@ func _on_client_notice(text: String) -> void:
 
 func _on_poked(_from_id: int, from_name: String, _from_uid: String, text: String) -> void:
 	_append_system(_chat_tabs.get_child(0), "%s poked you: %s" % [from_name, text])
+	_client.play_sound("poke")
 
 	var label: Label = Label.new()
 	label.text = "%s poked you" % from_name
@@ -558,6 +615,7 @@ func _on_settings_button_pressed() -> void:
 func _on_mute_button_toggled(pressed: bool) -> void:
 	_input_muted = pressed
 	_client.set_input_muted(pressed)
+	_client.play_sound("mute" if pressed else "unmute")
 	_update_mute_icons()
 	_save_state()
 
@@ -565,6 +623,7 @@ func _on_mute_button_toggled(pressed: bool) -> void:
 func _on_deafen_button_toggled(pressed: bool) -> void:
 	_output_muted = pressed
 	_client.set_output_muted(pressed)
+	_client.play_sound("deafen" if pressed else "undeafen")
 	_update_mute_icons()
 	_save_state()
 

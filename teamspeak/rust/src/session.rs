@@ -20,10 +20,12 @@ use tsclientlib::{
 use tsproto_packets::packets::{AudioData, OutPacket};
 
 use crate::audio::{
-    lock, AudioSettings, AudioStreams, CapturePipeline, LoopbackBuffer, Playback, StreamFailed,
+    self, lock, AudioSettings, AudioStreams, CapturePipeline, LoopbackBuffer, Playback,
+    StreamFailed, SAMPLE_RATE,
 };
 use crate::notice;
 use crate::query::{self, QueryConfig, QueryConnection, QueryError};
+use crate::sounds::Sound;
 
 /// Delays between reconnect attempts after a connection failed; the last one repeats.
 const RECONNECT_DELAYS: [u64; 4] = [2, 5, 10, 30];
@@ -31,6 +33,8 @@ const TICK: Duration = Duration::from_millis(50);
 /// How often broken audio streams are reopened.
 const AUDIO_RETRY: Duration = Duration::from_secs(3);
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a sound's own output stream stays open after the sound, for the device's buffer.
+const SOUND_STREAM_MARGIN: Duration = Duration::from_millis(300);
 /// Wait before opening the server query again after it failed.
 const QUERY_RETRY: Duration = Duration::from_secs(20);
 /// Shortest gap between opening the server query, against its flood limits.
@@ -98,6 +102,8 @@ pub enum Command {
     },
     /// Lists who's online through the server query while not connected; None turns it off.
     SetQuery(Option<QueryConfig>),
+    /// Plays on the output device, also while deafened or disconnected.
+    PlaySound(Sound),
     Shutdown,
 }
 
@@ -217,6 +223,8 @@ impl SessionHandle {
             input_device: String::new(),
             output_device: String::new(),
             streams: None,
+            sound_stream: None,
+            sound_stream_end: None,
             stream_failed: StreamFailed::default(),
             last_audio_errors: Vec::new(),
             volumes: HashMap::new(),
@@ -306,6 +314,9 @@ struct Session {
     input_device: String,
     output_device: String,
     streams: Option<AudioStreams>,
+    /// Output for sounds while `streams` is closed, open until `sound_stream_end`.
+    sound_stream: Option<cpal::Stream>,
+    sound_stream_end: Option<Instant>,
     stream_failed: StreamFailed,
     last_audio_errors: Vec<String>,
     /// Per-user volume by unique id, so it survives reconnects and client id changes.
@@ -390,6 +401,7 @@ impl Session {
     /// returns once that passes. Returns true on shutdown.
     async fn idle(&mut self, deadline: Option<Instant>) -> bool {
         loop {
+            let sound_end = self.sound_stream_end;
             tokio::select! {
                 command = self.commands.recv() => match command {
                     None | Some(Command::Shutdown) => return true,
@@ -406,6 +418,7 @@ impl Session {
                     Some(command) => self.handle_offline_command(command),
                 },
                 _ = sleep_until(deadline) => return false,
+                _ = sleep_until(sound_end) => self.close_sound_stream(),
             }
         }
     }
@@ -466,6 +479,7 @@ impl Session {
                 self.volumes.insert(uid, volume);
             }
             Command::SetQuery(config) => self.set_query(config, true),
+            Command::PlaySound(sound) => self.play_sound(sound),
             Command::JoinChannel(_) | Command::SendText { .. } | Command::Poke { .. } => {
                 self.error("Not connected".into())
             }
@@ -774,6 +788,7 @@ impl Session {
                 self.pending_results.insert(handle.0, "Poking");
             }
             Command::SetQuery(config) => self.set_query(config, !connected),
+            Command::PlaySound(sound) => self.play_sound(sound),
             Command::Connect(_) | Command::Disconnect | Command::Shutdown => {}
         }
         Ok(())
@@ -908,8 +923,45 @@ impl Session {
 
     fn close_audio(&mut self) {
         self.streams = None;
+        self.close_sound_stream();
         lock(&self.capture).reset();
         lock(&self.loopback).clear();
+        lock(&self.playback).clear_sounds();
+    }
+
+    fn play_sound(&mut self, sound: Sound) {
+        let remaining = {
+            let mut playback = lock(&self.playback);
+            playback.play_sound(sound.samples());
+            playback.sound_remaining()
+        };
+        if self.streams.is_some() || self.mode == AudioMode::External {
+            return;
+        }
+        if self.sound_stream.is_none() {
+            let stream = audio::open_output(
+                &self.output_device,
+                self.playback.clone(),
+                self.settings.clone(),
+                StreamFailed::default(),
+            );
+            match stream {
+                Ok(stream) => self.sound_stream = Some(stream),
+                Err(e) => {
+                    // Not shown in the chat, a broken device would repeat it on every sound.
+                    eprintln!("TeamSpeak: Failed to play a sound: {e:#}");
+                    lock(&self.playback).clear_sounds();
+                    return;
+                }
+            }
+        }
+        let duration = Duration::from_secs_f32(remaining as f32 / SAMPLE_RATE as f32);
+        self.sound_stream_end = Some(Instant::now() + duration + SOUND_STREAM_MARGIN);
+    }
+
+    fn close_sound_stream(&mut self) {
+        self.sound_stream = None;
+        self.sound_stream_end = None;
     }
 
     fn set_loopback(&mut self, enabled: bool) {
