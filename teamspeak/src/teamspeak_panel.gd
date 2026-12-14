@@ -165,7 +165,8 @@ func _init() -> void:
 		"Server query password",
 		"query_password",
 		"",
-		"Sent unencrypted, like every server query login. Avoid admin logins over the internet."
+		"Sent unencrypted, like every server query login. Avoid admin logins over the internet.",
+		true
 	)
 	(
 		config
