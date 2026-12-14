@@ -176,13 +176,16 @@ func _init() -> void:
 			"How quickly mute and away changes show up, 1 to 240. Joins and channel switches are always instant."
 		)
 	)
-	config.add_string(
-		"Mute shortcut",
-		"mute_shortcut",
-		"",
-		(
-			"Toggles the microphone, also while DreamDeck isn't focused. For example Ctrl+Shift+M or F13, "
-			+ "empty for none. Needs X11 on Linux."
+	(
+		config
+		. add_string(
+			"Mute shortcut",
+			"mute_shortcut",
+			"",
+			(
+				"Toggles the microphone, also while DreamDeck isn't focused. For example Ctrl+Shift+M or F13, "
+				+ "empty for none. Needs X11 on Linux."
+			)
 		)
 	)
 	config.add_string(
