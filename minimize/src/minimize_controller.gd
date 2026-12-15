@@ -240,8 +240,13 @@ func sync_quick_bar_config() -> void:
 
 
 func _apply_quick_bar_config(amount: int) -> void:
-	if _quick_bar:
-		_quick_bar.config.apply_dict({"columns": amount, "rows": 1, "square_buttons": false})
+	if not _quick_bar:
+		return
+	var quick_bar_config: Dictionary = {"columns": amount, "rows": 1, "square_buttons": false}
+	# Its editor would open in the minimized main window. A string rather than
+	# Macroboard.LONG_PRESS_OFF, so older DreamDeck versions can still load this script.
+	quick_bar_config["long_press_edit"] = "Off"
+	_quick_bar.config.apply_dict(quick_bar_config)
 
 
 ## Computes the screen position an overlay of [param overlay_size] should be placed
