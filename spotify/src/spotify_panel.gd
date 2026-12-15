@@ -1053,10 +1053,6 @@ func _on_device_options_item_selected(index: int) -> void:
 	_set_output_device(device, play_state)
 
 
-func _on_exited_edit_mode() -> void:
-	config.save()
-
-
 func _on_browse_button_pressed() -> void:
 	if _controller:
 		_controller.show_browser()
