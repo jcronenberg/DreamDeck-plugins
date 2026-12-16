@@ -186,9 +186,6 @@ class KeyEntry:
 
 	## Emitted when [param key] is supposed to be deleted.
 	signal key_deleted(key: SSHKey)
-	## Internal signal to combine a [ConfirmationDialog]'s confirmed and canceled signals.
-	signal confirm_dialog_closed(bool)
-
 	const DELETE_ICON = preload("res://resources/icons/trash.svg")
 
 	var _key: SSHKey
@@ -225,24 +222,10 @@ class KeyEntry:
 		PopupManager.push_stack_item([key_editor], key_editor.confirm)
 
 	func _on_delete_button_pressed() -> void:
-		var confirm_dialog: ConfirmationDialog = ConfirmationDialog.new()
-		confirm_dialog.dialog_text = "Do you really want to delete key: %s" % _key.name
-		add_child(confirm_dialog)
-		confirm_dialog.initial_position = Window.WINDOW_INITIAL_POSITION_CENTER_PRIMARY_SCREEN
-		confirm_dialog.show()
-		confirm_dialog.confirmed.connect(_on_confirm_dialog_confirmed)
-		confirm_dialog.canceled.connect(_on_confirm_dialog_canceled)
-		var ret: bool = await confirm_dialog_closed
-		confirm_dialog.queue_free()
-		if ret:
+		var text: String = "Do you really want to delete key: %s" % _key.name
+		if await DialogHelper.confirm(text):
 			key_deleted.emit(_key)
 			queue_free()
-
-	func _on_confirm_dialog_confirmed() -> void:
-		confirm_dialog_closed.emit(true)
-
-	func _on_confirm_dialog_canceled() -> void:
-		confirm_dialog_closed.emit(false)
 
 
 ## Common helper class for the key editors.
