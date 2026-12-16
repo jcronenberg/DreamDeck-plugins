@@ -15,10 +15,6 @@ concurrency:
 permissions:
   contents: write
 
-env:
-  # Keep in sync with config/features in .github/build/project.godot and with DreamDeck.
-  GODOT_VERSION: 4.7.2
-
 jobs:
   plan:
     name: Plan builds
@@ -33,42 +29,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh api --paginate --slurp "repos/${{ github.repository }}/releases" > releases.json
       - id: plan
-        run: python3 .github/build/plan.py releases.json "${GODOT_VERSION%.*}" >> "$GITHUB_OUTPUT"
+        run: python3 .github/build/plan.py unreleased releases.json >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build ${{ matrix.plugin }} ${{ matrix.version }} (${{ matrix.platform }})
+    name: Build
     needs: plan
     if: needs.plan.outputs.empty == 'false'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install Godot
-        run: |
-          curl -fsSL -o godot.zip \
-            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-          unzip -q godot.zip -d godot
-          echo "GODOT=$PWD/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
-      - name: Install native build dependencies
-        if: matrix.platform != 'any'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - uses: actions/cache@v5
-        if: matrix.platform != 'any'
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            ${{ matrix.plugin }}/rust/target/
-          key: release-${{ matrix.plugin }}-${{ matrix.platform }}-${{ hashFiles(format('{0}/rust/Cargo.lock', matrix.plugin)) }}
-      - name: Build
-        run: .github/build/build_plugin.sh "${{ matrix.plugin }}" "${{ matrix.platform }}" out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.plugin }}-${{ matrix.platform }}
-          path: out/
+    uses: ./.github/workflows/build.yml
+    with:
+      matrix: ${{ needs.plan.outputs.matrix }}
+      release: true
 
   release:
     name: Publish releases
@@ -91,6 +61,11 @@ jobs:
             base="${plugin_json%-plugin.json}"
             plugin="${base%-*}"
             version="${base##*-}"
+            if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+              echo "::error::Not releasing $base, its version isn't like 1.2.3"
+              failed=1
+              continue
+            fi
             tag="$plugin-v$version"
             if ! gh release view "$tag" > /dev/null 2>&1; then
               name="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["plugin_name"])' "$plugin_json")"
@@ -98,6 +73,7 @@ jobs:
             fi
             gh release upload "$tag" --clobber "$base"-*
           done
+          exit "${failed:-0}"
 
   index:
     name: Update index.json

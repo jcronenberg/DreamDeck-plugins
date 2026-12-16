@@ -12,8 +12,12 @@ godot = { git = "https://github.com/godot-rust/gdext", branch = "master", featur
 tsclientlib = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
 tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5" }
 audiopus = "0.3.0-rc.0"
-cpal = { version = "0.18.2", features = ["pulseaudio"] }
+cpal = "0.18.2"
 nnnoiseless = { version = "0.5.2", default-features = false }
 tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net", "io-util"] }
 futures = "0.3"
 anyhow = "1"
+global-hotkey = "0.11"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18.2", features = ["pulseaudio"] }

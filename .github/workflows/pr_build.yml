@@ -1,0 +1,36 @@
+name: PR build
+
+# Builds the plugins a PR changes, without releasing anything. The zips are kept as workflow artifacts.
+
+on: pull_request
+
+concurrency:
+  group: ${{ github.workflow }}|${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan builds
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      empty: ${{ steps.plan.outputs.empty }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The PR's merge commit and its first parent, the base branch.
+          fetch-depth: 2
+      - id: plan
+        run: python3 .github/build/plan.py changed HEAD^1 >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: plan
+    if: needs.plan.outputs.empty == 'false'
+    uses: ./.github/workflows/build.yml
+    with:
+      matrix: ${{ needs.plan.outputs.matrix }}
+      zip_only: true

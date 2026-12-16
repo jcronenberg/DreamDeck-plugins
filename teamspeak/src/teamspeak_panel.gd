@@ -14,6 +14,8 @@ const SPEAKER_OFF_ICON: Texture2D = preload("res://plugins/teamspeak/icons/speak
 const CHANNEL_ICON: Texture2D = preload("res://plugins/teamspeak/icons/channel.svg")
 const TALKING_ICON: Texture2D = preload("res://plugins/teamspeak/icons/talking.svg")
 const IDLE_ICON: Texture2D = preload("res://plugins/teamspeak/icons/idle.svg")
+const CONNECT_ICON: Texture2D = preload("res://plugins/teamspeak/icons/connect.svg")
+const DISCONNECT_ICON: Texture2D = preload("res://plugins/teamspeak/icons/disconnect.svg")
 
 const IDENTITY_FILE: String = "identity.txt"
 const STATE_FILE: String = "state.json"
@@ -26,16 +28,39 @@ const ERROR_COLOR: String = "#e05555"
 const OWN_NAME_COLOR: Color = Color("#ffd479")
 # Tabs before this index are Server and Channel, which can't be closed.
 const FIRST_PRIVATE_TAB: int = 2
+# Part of the panel the channel list takes until the split is dragged, the chat gets the rest.
+const DEFAULT_CHANNEL_LIST_SHARE: float = 0.4
 # Volume slider range, 1.0 is unchanged.
 const MAX_CLIENT_VOLUME: float = 2.0
 # Upper limit of the microphone and output volume settings, in percent.
 const MAX_VOLUME_PERCENT: int = 400
+# Upper limit of the sound volume setting, in percent. The sounds peak at 30%, so they can't clip.
+const MAX_SOUND_VOLUME_PERCENT: int = 300
 # Space between a text button's text and its edges.
 const BUTTON_PADDING: int = 5
 # Width-to-height ratio below which the channel list goes above the chat.
 const PORTRAIT_ASPECT: float = 0.9
+# Settings popup tabs and the config keys on each, in order.
+const SETTINGS_PAGES: Dictionary = {
+	"Server": ["address", "nickname", "password", "channel", "auto_connect"],
+	"Audio":
+	[
+		"input_device",
+		"output_device",
+		"input_volume",
+		"output_volume",
+		"sound_volume",
+		"voice_threshold",
+		"noise_suppression",
+	],
+	"Query": ["query_enabled", "query_port", "query_login", "query_password", "query_refresh"],
+	"Shortcuts": ["mute_shortcut", "deafen_shortcut"],
+}
 
 var _client: Node
+var _shortcuts: Node
+# Shortcut name -> the keys last set, so applying other settings doesn't register them again.
+var _applied_shortcuts: Dictionary = {}
 var _identity: String = ""
 var _status: Status = Status.DISCONNECTED
 var _snapshot: Dictionary = {}
@@ -47,6 +72,8 @@ var _talking: Dictionary = {}  # client id -> true
 var _input_muted: bool = false
 var _output_muted: bool = false
 var _volumes: Dictionary = {}  # client uid -> volume
+# Channel list share of the split per orientation, "landscape" or "portrait".
+var _channel_list_shares: Dictionary = {}
 var _connect_settings: Array = []
 var _devices: Array = []
 # Private chat tabs by the other client's uid.
@@ -60,8 +87,11 @@ var _url_tag_regex: RegEx = RegEx.create_from_string("(?i)\\[/?url[^\\]]*\\]")
 @onready var _mute_button: Button = %MuteButton
 @onready var _deafen_button: Button = %DeafenButton
 @onready var _connect_button: Button = %ConnectButton
-@onready var _body: BoxContainer = %Body
+@onready var _settings_button: Button = %SettingsButton
+@onready var _body: SplitContainer = %Body
+@onready var _channel_scroll: ScrollContainer = %ChannelScroll
 @onready var _channel_list: VBoxContainer = %ChannelList
+@onready var _chat_box: VBoxContainer = %ChatBox
 @onready var _chat_tabs: TabContainer = %ChatTabs
 @onready var _message_edit: LineEdit = %MessageEdit
 @onready var _send_button: Button = %SendButton
@@ -82,23 +112,38 @@ func _init() -> void:
 	config.add_bool("Connect automatically", "auto_connect", true)
 	config.add_string_array("Microphone", "input_device", DEFAULT_DEVICE, [DEFAULT_DEVICE])
 	config.add_string_array("Speakers", "output_device", DEFAULT_DEVICE, [DEFAULT_DEVICE])
-	config.add_int(
+	config.add_int_slider(
 		"Microphone volume (%)",
 		"input_volume",
 		100,
-		"Amplifies or reduces what others hear from you, 0 to %d." % MAX_VOLUME_PERCENT
+		0,
+		MAX_VOLUME_PERCENT,
+		"Amplifies or reduces what others hear from you."
 	)
-	config.add_int(
+	config.add_int_slider(
 		"Output volume (%)",
 		"output_volume",
 		100,
-		"Volume of everything you hear, 0 to %d." % MAX_VOLUME_PERCENT
+		0,
+		MAX_VOLUME_PERCENT,
+		"Volume of everyone you hear."
 	)
-	config.add_float(
+	config.add_int_slider(
+		"Sound volume (%)",
+		"sound_volume",
+		100,
+		0,
+		MAX_SOUND_VOLUME_PERCENT,
+		"Volume of the notification sounds, e.g. mute, messages and channel joins."
+	)
+	config.add_float_slider(
 		"Voice activation threshold (dB)",
 		"voice_threshold",
 		-50.0,
-		"Sound below this level isn't sent. The microphone test below shows the current level."
+		LevelMeter.MIN_DB,
+		0.0,
+		1.0,
+		"Sound below this level isn't sent. While connected, the bar shows your microphone level."
 	)
 	config.add_bool(
 		"Noise suppression",
@@ -126,7 +171,8 @@ func _init() -> void:
 		"Server query password",
 		"query_password",
 		"",
-		"Sent unencrypted, like every server query login. Avoid admin logins over the internet."
+		"Sent unencrypted, like every server query login. Avoid admin logins over the internet.",
+		true
 	)
 	(
 		config
@@ -136,6 +182,21 @@ func _init() -> void:
 			30,
 			"How quickly mute and away changes show up, 1 to 240. Joins and channel switches are always instant."
 		)
+	)
+	(
+		config
+		. add_string(
+			"Mute shortcut",
+			"mute_shortcut",
+			"",
+			(
+				"Toggles the microphone, also while DreamDeck isn't focused. For example Ctrl+Shift+M or F13, "
+				+ "empty for none. Needs X11 on Linux."
+			)
+		)
+	)
+	config.add_string(
+		"Deafen shortcut", "deafen_shortcut", "", "Toggles the sound, like the mute shortcut."
 	)
 
 
@@ -152,22 +213,26 @@ func _ready() -> void:
 	_client.online_list_changed.connect(_on_online_list_changed)
 	_client.query_error_changed.connect(_on_query_error_changed)
 	_client.client_notice.connect(_on_client_notice)
+	_shortcuts = TeamSpeakNative.new_shortcuts()
+	add_child(_shortcuts)
+	_shortcuts.pressed.connect(_on_shortcut_pressed)
 
 	_mute_button.toggled.connect(_on_mute_button_toggled)
 	_deafen_button.toggled.connect(_on_deafen_button_toggled)
 	_connect_button.pressed.connect(_on_connect_button_pressed)
-	_pad_button(_connect_button)
+	_settings_button.pressed.connect(_on_settings_button_pressed)
 	_pad_button(_send_button)
 	_send_button.pressed.connect(_send_message)
 	_message_edit.text_submitted.connect(func(_text: String) -> void: _send_message())
 	_chat_tabs.tab_changed.connect(_on_chat_tab_changed)
-	_chat_tabs.get_tab_bar().tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_ACTIVE_ONLY
 	_chat_tabs.get_tab_bar().tab_close_pressed.connect(_on_chat_tab_close_pressed)
-	resized.connect(_update_layout)
-	_update_layout()
+	_update_tab_close_button(_chat_tabs.current_tab)
 
 	_load_identity()
 	_load_state()
+	_body.drag_ended.connect(_save_split, CONNECT_DEFERRED)
+	resized.connect(_update_layout)
+	_update_layout()
 	_mute_button.set_pressed_no_signal(_input_muted)
 	_deafen_button.set_pressed_no_signal(_output_muted)
 	_update_mute_icons()
@@ -196,6 +261,8 @@ func _init_config() -> void:
 func handle_config() -> void:
 	var data: Dictionary = config.get_as_dict()
 	_apply_audio_settings(data)
+	_apply_shortcut("mute", data["mute_shortcut"])
+	_apply_shortcut("deafen", data["deafen_shortcut"])
 
 	_client.set_query(
 		data["query_enabled"],
@@ -227,26 +294,49 @@ func edit_config() -> void:
 	_refresh_device_list("input_device", TeamSpeakNative.list_input_devices())
 	_refresh_device_list("output_device", TeamSpeakNative.list_output_devices())
 
-	var config_editor: Config.ConfigEditor = config.generate_editor()
-	var page: VBoxContainer = VBoxContainer.new()
-	page.name = "Settings"
-	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	page.add_theme_constant_override("separation", 16)
-	page.add_child(config_editor)
-	page.add_child(HSeparator.new())
-	page.add_child(
-		MicTest.new(
-			_client,
-			config_editor,
-			_apply_audio_settings,
-			func restore() -> void: _apply_audio_settings(config.get_as_dict())
-		)
-	)
+	var page_keys: int = 0
+	var editors: Array[Config.ConfigEditor] = []
+	var pages: Array[Control] = []
+	for title: String in SETTINGS_PAGES:
+		# A page config shares the objects of the real one, which gets the values on confirm.
+		var page_config: Config = Config.new()
+		for key: String in SETTINGS_PAGES[title]:
+			assert(config.get_object(key), "No setting %s in the config" % key)
+			page_config.add_object(config.get_object(key))
+			page_keys += 1
+		var editor: Config.ConfigEditor = page_config.generate_editor()
+		editors.append(editor)
+
+		var page: VBoxContainer = VBoxContainer.new()
+		page.name = title
+		page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		page.add_theme_constant_override("separation", 16)
+		page.add_child(editor)
+		if title == "Audio":
+			var threshold_editor: Config.SliderEditor = editor.get_editor("voice_threshold")
+			var threshold_slider: HSlider = threshold_editor.get_slider()
+			threshold_slider.custom_minimum_size.y = LevelMeter.HEIGHT
+			threshold_slider.add_child(LevelMeter.new(_client))
+			page.add_child(HSeparator.new())
+			page.add_child(
+				MicTest.new(
+					_client,
+					editor,
+					_apply_audio_settings,
+					func restore() -> void: _apply_audio_settings(config.get_as_dict())
+				)
+			)
+		pages.append(page)
+	assert(page_keys == config.get_objects().size(), "A setting is missing from SETTINGS_PAGES")
+
 	PopupManager.init_popup(
-		[page],
+		pages,
 		func apply_and_save() -> void:
-			config_editor.apply()
-			config_editor.save()
+			var values: Dictionary = {}
+			for editor: Config.ConfigEditor in editors:
+				values.merge(editor.serialize())
+			config.apply_dict(values)
+			config.save()
 	)
 
 
@@ -266,6 +356,7 @@ func _apply_audio_settings(values: Dictionary) -> void:
 	_client.set_noise_suppression(values["noise_suppression"])
 	_client.set_input_gain(clampi(values["input_volume"], 0, MAX_VOLUME_PERCENT) / 100.0)
 	_client.set_output_volume(clampi(values["output_volume"], 0, MAX_VOLUME_PERCENT) / 100.0)
+	_client.set_sound_volume(clampi(values["sound_volume"], 0, MAX_SOUND_VOLUME_PERCENT) / 100.0)
 	# Reopening the devices interrupts audio, so only when they change.
 	var devices: Array = [values["input_device"], values["output_device"]]
 	if devices != _devices:
@@ -323,6 +414,9 @@ func _load_state() -> void:
 	_input_muted = state.get("input_muted", false)
 	_output_muted = state.get("output_muted", false)
 	_volumes = state.get("volumes", {})
+	var shares: Variant = state.get("channel_list_shares")
+	if shares is Dictionary:
+		_channel_list_shares = shares
 
 
 func _save_state() -> void:
@@ -331,9 +425,21 @@ func _save_state() -> void:
 	if not file:
 		push_error("TeamSpeak: Failed to save state: ", FileAccess.get_open_error())
 		return
-	file.store_string(
-		JSON.stringify(
-			{"input_muted": _input_muted, "output_muted": _output_muted, "volumes": _volumes}, "\t"
+	(
+		file
+		. store_string(
+			(
+				JSON
+				. stringify(
+					{
+						"input_muted": _input_muted,
+						"output_muted": _output_muted,
+						"volumes": _volumes,
+						"channel_list_shares": _channel_list_shares,
+					},
+					"\t"
+				)
+			)
 		)
 	)
 
@@ -344,7 +450,12 @@ func _save_state() -> void:
 
 
 func _on_status_changed(state: int, message: String) -> void:
+	var was_connected: bool = _status == Status.CONNECTED
 	_status = state as Status
+	if _status == Status.CONNECTED and not was_connected:
+		_client.play_sound("connect")
+	elif was_connected and _status != Status.CONNECTED:
+		_client.play_sound("disconnect")
 	if _status == Status.CONNECTED:
 		# Polling stops while connected, so the list would go stale.
 		_online = {}
@@ -357,10 +468,46 @@ func _on_status_changed(state: int, message: String) -> void:
 
 
 func _on_tree_changed(snapshot: Dictionary) -> void:
+	_play_channel_sounds(_snapshot, snapshot)
 	_snapshot = snapshot
 	_rebuild_channel_list()
 	_update_status_label("")
 	_update_private_tab_titles()
+
+
+func _play_channel_sounds(old: Dictionary, new: Dictionary) -> void:
+	var own_id: int = new.get("own_client_id", -1)
+	# Nothing to compare on the first snapshot after connecting.
+	if own_id == -1 or old.get("own_client_id", -1) != own_id:
+		return
+	var old_channel: int = _client_channel(old, own_id)
+	var new_channel: int = _client_channel(new, own_id)
+	if old_channel == -1 or new_channel == -1:
+		return
+	if new_channel != old_channel:
+		_client.play_sound("channel_switch")
+		return
+	var before: Dictionary = _channel_members(old, old_channel)
+	var after: Dictionary = _channel_members(new, new_channel)
+	if after.keys().any(func(id: int) -> bool: return not before.has(id)):
+		_client.play_sound("join")
+	elif before.keys().any(func(id: int) -> bool: return not after.has(id)):
+		_client.play_sound("leave")
+
+
+func _channel_members(snapshot: Dictionary, channel_id: int) -> Dictionary:
+	var members: Dictionary = {}
+	for client: Dictionary in snapshot.get("clients", []):
+		if client["channel"] == channel_id:
+			members[client["id"]] = true
+	return members
+
+
+func _client_channel(snapshot: Dictionary, client_id: int) -> int:
+	for client: Dictionary in snapshot.get("clients", []):
+		if client["id"] == client_id:
+			return client["channel"]
+	return -1
 
 
 func _on_online_list_changed(snapshot: Dictionary) -> void:
@@ -403,7 +550,10 @@ func _on_text_message_received(
 				tab = _get_private_tab(target["uid"], target["name"])
 			else:
 				tab = _get_private_tab(from_uid, from_name)
-	_append_message(tab, from_name, text, from_id == _own_client_id())
+	var is_own: bool = from_id == _own_client_id()
+	_append_message(tab, from_name, text, is_own)
+	if not is_own:
+		_client.play_sound("message")
 
 
 func _on_client_notice(text: String) -> void:
@@ -412,6 +562,7 @@ func _on_client_notice(text: String) -> void:
 
 func _on_poked(_from_id: int, from_name: String, _from_uid: String, text: String) -> void:
 	_append_system(_chat_tabs.get_child(0), "%s poked you: %s" % [from_name, text])
+	_client.play_sound("poke")
 
 	var label: Label = Label.new()
 	label.text = "%s poked you" % from_name
@@ -464,7 +615,9 @@ func _update_status_label(message: String) -> void:
 		tooltip += "\nOnline list: " + _query_error
 	_status_label.text = text
 	_status_label.tooltip_text = tooltip
-	_connect_button.text = "Connect" if _status == Status.DISCONNECTED else "Disconnect"
+	var disconnected: bool = _status == Status.DISCONNECTED
+	_connect_button.icon = CONNECT_ICON if disconnected else DISCONNECT_ICON
+	_connect_button.tooltip_text = "Connect" if disconnected else "Disconnect"
 
 
 func _on_connect_button_pressed() -> void:
@@ -474,9 +627,21 @@ func _on_connect_button_pressed() -> void:
 		_client.disconnect_from_server()
 
 
+# Through the coordinator, like edit mode, so the popup gets the panel's title.
+func _on_settings_button_pressed() -> void:
+	var node: Node = get_parent()
+	while node and not node is LayoutPanel:
+		node = node.get_parent()
+	if node:
+		PluginCoordinator.edit_panel(node as LayoutPanel)
+	else:
+		edit_config()
+
+
 func _on_mute_button_toggled(pressed: bool) -> void:
 	_input_muted = pressed
 	_client.set_input_muted(pressed)
+	_client.play_sound("mute" if pressed else "unmute")
 	_update_mute_icons()
 	_save_state()
 
@@ -484,8 +649,26 @@ func _on_mute_button_toggled(pressed: bool) -> void:
 func _on_deafen_button_toggled(pressed: bool) -> void:
 	_output_muted = pressed
 	_client.set_output_muted(pressed)
+	_client.play_sound("deafen" if pressed else "undeafen")
 	_update_mute_icons()
 	_save_state()
+
+
+func _apply_shortcut(shortcut_name: String, shortcut: String) -> void:
+	if _applied_shortcuts.get(shortcut_name) == shortcut:
+		return
+	_applied_shortcuts[shortcut_name] = shortcut
+	var error: String = _shortcuts.set_shortcut(shortcut_name, shortcut)
+	if not error.is_empty():
+		_on_error_occurred("%s shortcut: %s" % [shortcut_name.capitalize(), error])
+
+
+func _on_shortcut_pressed(shortcut_name: String) -> void:
+	match shortcut_name:
+		"mute":
+			_mute_button.button_pressed = not _mute_button.button_pressed
+		"deafen":
+			_deafen_button.button_pressed = not _deafen_button.button_pressed
 
 
 func _update_mute_icons() -> void:
@@ -506,6 +689,33 @@ func _pad_button(button: Button) -> void:
 
 func _update_layout() -> void:
 	_body.vertical = size.x < size.y * PORTRAIT_ASPECT
+	_apply_split()
+
+
+func _split_orientation() -> String:
+	return "portrait" if _body.vertical else "landscape"
+
+
+# Kept as stretch ratios rather than a pixel offset, so the split scales with the panel.
+func _apply_split() -> void:
+	var share: float = clampf(
+		_channel_list_shares.get(_split_orientation(), DEFAULT_CHANNEL_LIST_SHARE), 0.0, 1.0
+	)
+	_channel_scroll.size_flags_stretch_ratio = share
+	_chat_box.size_flags_stretch_ratio = 1.0 - share
+	_body.split_offsets = PackedInt32Array([0])
+
+
+# Deferred after a drag, so the children are laid out at the dragged position.
+func _save_split() -> void:
+	var axis: int = 1 if _body.vertical else 0
+	var channel_list_length: float = _channel_scroll.size[axis]
+	var total: float = channel_list_length + _chat_box.size[axis]
+	if total <= 0.0:
+		return
+	_channel_list_shares[_split_orientation()] = channel_list_length / total
+	_apply_split()
+	_save_state()
 
 
 #endregion
@@ -827,11 +1037,19 @@ func _on_chat_tab_changed(index: int) -> void:
 	var tab: RichTextLabel = _chat_tabs.get_tab_control(index)
 	_unread.erase(tab)
 	_update_tab_title(tab)
+	_update_tab_close_button(index)
+
+
+# The close button policy is for the whole tab bar, which only shows it on the active tab.
+func _update_tab_close_button(index: int) -> void:
+	var tab_bar: TabBar = _chat_tabs.get_tab_bar()
+	if index >= FIRST_PRIVATE_TAB:
+		tab_bar.tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_ACTIVE_ONLY
+	else:
+		tab_bar.tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_NEVER
 
 
 func _on_chat_tab_close_pressed(index: int) -> void:
-	if index < FIRST_PRIVATE_TAB:
-		return
 	var tab: RichTextLabel = _chat_tabs.get_tab_control(index)
 	_private_tabs.erase(tab.get_meta("uid"))
 	_unread.erase(tab)
@@ -873,8 +1091,6 @@ class MicTest:
 	var _config_editor: Config.ConfigEditor
 	var _apply: Callable
 	var _restore: Callable
-	var _meter: LevelMeter = LevelMeter.new()
-	var _level_label: Label = Label.new()
 	var _test_button: Button = Button.new()
 
 	func _init(
@@ -899,15 +1115,6 @@ class MicTest:
 		hint.add_theme_color_override("font_color", Color(SYSTEM_COLOR))
 		add_child(hint)
 
-		_meter.custom_minimum_size = Vector2(0, 24)
-		_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var meter_row: HBoxContainer = HBoxContainer.new()
-		meter_row.add_child(_meter)
-		_level_label.custom_minimum_size = Vector2(90, 0)
-		_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		meter_row.add_child(_level_label)
-		add_child(meter_row)
-
 		_test_button.text = "Start microphone test"
 		_test_button.toggle_mode = true
 		_test_button.custom_minimum_size = Vector2(0, 44)
@@ -915,11 +1122,7 @@ class MicTest:
 		add_child(_test_button)
 
 	func _process(_delta: float) -> void:
-		var values: Dictionary = _config_editor.serialize()
-		_apply.call(values)
-		var level: float = _client.get_input_level()
-		_meter.set_levels(level, values["voice_threshold"])
-		_level_label.text = "%d dB" % roundi(level) if level > LevelMeter.MIN_DB else "no input"
+		_apply.call(_config_editor.serialize())
 
 	# A stacked popup (e.g. a poke) takes the page out of the tree for a while, so the test
 	# resumes when it comes back.
@@ -936,30 +1139,51 @@ class MicTest:
 		_test_button.text = "Stop microphone test" if pressed else "Start microphone test"
 
 
-## A horizontal dB meter with a marker at the voice activation threshold.
+## The microphone level, drawn behind the voice activation threshold slider it's added to.
 class LevelMeter:
 	extends Control
 
 	const MIN_DB: float = -80.0
+	# Taller than a plain slider, so the bar is easy to see behind the handle.
+	const HEIGHT: float = 32.0
 	const ACTIVE_COLOR: Color = Color("#4fc3f7")
 	const INACTIVE_COLOR: Color = Color("#6b7480")
 	const BACKGROUND_COLOR: Color = Color(1, 1, 1, 0.08)
+	const CORNER_RADIUS: int = 4
 
-	var _level: float = MIN_DB
-	var _threshold: float = MIN_DB
+	var _client: Node
+	var _background_style: StyleBoxFlat = _rounded_box(BACKGROUND_COLOR)
+	var _level_style: StyleBoxFlat = _rounded_box(ACTIVE_COLOR)
 
-	func set_levels(level: float, threshold: float) -> void:
-		_level = level
-		_threshold = threshold
+	func _init(client: Node) -> void:
+		_client = client
+		show_behind_parent = true
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	func _process(_delta: float) -> void:
 		queue_redraw()
 
 	func _draw() -> void:
-		draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR)
-		var level_width: float = size.x * _fraction(_level)
-		var color: Color = ACTIVE_COLOR if _level >= _threshold else INACTIVE_COLOR
-		draw_rect(Rect2(0, 0, level_width, size.y), color)
-		var threshold_x: float = size.x * _fraction(_threshold)
-		draw_line(Vector2(threshold_x, 0), Vector2(threshold_x, size.y), Color.WHITE, 2.0)
+		var slider: HSlider = get_parent()
+		var level: float = _client.get_input_level()
+		draw_style_box(_background_style, Rect2(Vector2.ZERO, size))
+		# Same mapping as the slider's handle, so the bar reaches the handle right at the threshold.
+		var grabber_width: float = slider.get_theme_icon("grabber").get_width()
+		var start: float = grabber_width / 2.0
+		var span: float = size.x - grabber_width
+		if slider.get_theme_constant("center_grabber"):
+			start = 0.0
+			span = size.x
+		var fraction: float = clampf(
+			(level - slider.min_value) / (slider.max_value - slider.min_value), 0.0, 1.0
+		)
+		if fraction > 0.0:
+			_level_style.bg_color = ACTIVE_COLOR if level >= slider.value else INACTIVE_COLOR
+			draw_style_box(_level_style, Rect2(0, 0, start + span * fraction, size.y))
 
-	func _fraction(db: float) -> float:
-		return clampf((db - MIN_DB) / -MIN_DB, 0.0, 1.0)
+	static func _rounded_box(color: Color) -> StyleBoxFlat:
+		var style: StyleBoxFlat = StyleBoxFlat.new()
+		style.bg_color = color
+		style.set_corner_radius_all(CORNER_RADIUS)
+		return style

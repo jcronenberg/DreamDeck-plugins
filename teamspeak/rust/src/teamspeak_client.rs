@@ -9,6 +9,7 @@ use crate::query::QueryConfig;
 use crate::session::{
     self, AudioMode, Command, ConnectConfig, SessionEvent, SessionHandle, Snapshot, TextTarget,
 };
+use crate::sounds::Sound;
 
 /// A TeamSpeak 3 voice client.
 ///
@@ -144,10 +145,17 @@ impl TeamSpeakClient {
         self.settings.set_input_gain(gain);
     }
 
-    /// Volume of everything we hear, 1.0 is unchanged.
+    /// Volume of voices and the microphone test, 1.0 is unchanged.
     #[func]
     fn set_output_volume(&mut self, volume: f32) {
         self.settings.set_output_volume(volume);
+    }
+
+    /// Volume of the sounds from [method play_sound], separate from the output volume. 1.0 is
+    /// unchanged.
+    #[func]
+    fn set_sound_volume(&mut self, volume: f32) {
+        self.settings.set_sound_volume(volume);
     }
 
     #[func]
@@ -192,6 +200,17 @@ impl TeamSpeakClient {
     #[func]
     fn set_loopback(&mut self, enabled: bool) {
         self.send(Command::SetLoopback(enabled));
+    }
+
+    /// Plays a notification sound on the output device, also while deafened or disconnected.
+    /// [param name] is one of mute, unmute, deafen, undeafen, connect, disconnect, message, poke,
+    /// join, leave or channel_switch.
+    #[func]
+    fn play_sound(&mut self, name: GString) {
+        match Sound::from_name(&name.to_string()) {
+            Some(sound) => self.send(Command::PlaySound(sound)),
+            None => godot_error!("TeamSpeak: Unknown sound {name}"),
+        }
     }
 
     #[func]

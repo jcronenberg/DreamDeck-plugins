@@ -1,0 +1,75 @@
+name: Build plugins
+
+# Builds plugin zips and uploads them as workflow artifacts; publishing is left to the caller.
+
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        description: Build matrix from .github/build/plan.py
+        type: string
+        required: true
+      zip_only:
+        description: Upload only the plugin zip, unzipped, instead of everything a release needs
+        type: boolean
+        default: false
+      release:
+        description: Build with the plain version from plugin.json, without the test build suffix
+        type: boolean
+        default: false
+
+env:
+  # Keep major.minor in sync with config/features in .github/build/project.godot and with DreamDeck.
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  build:
+    name: ${{ matrix.plugin }} ${{ matrix.version }} (${{ matrix.platform }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Godot
+        run: |
+          curl -fsSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip -d godot
+          echo "GODOT=$PWD/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Install native build dependencies
+        if: startsWith(matrix.platform, 'linux.')
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Install the Windows cross toolchain
+        if: startsWith(matrix.platform, 'windows.')
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+      - uses: actions/cache@v5
+        if: matrix.platform != 'any'
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ${{ matrix.plugin }}/rust/target/
+          key: build-${{ matrix.plugin }}-${{ matrix.platform }}-${{ hashFiles(format('{0}/rust/Cargo.lock', matrix.plugin)) }}
+      - name: Build
+        id: build
+        run: |
+          .github/build/build_plugin.sh ${{ inputs.release && '--release' || '' }} \
+            "${{ matrix.plugin }}" "${{ matrix.platform }}" out
+          echo "zip=$(ls out/*.zip)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: inputs.zip_only
+        with:
+          # Single file without zipping; the artifact is named after the file.
+          path: ${{ steps.build.outputs.zip }}
+          archive: false
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.zip_only }}
+        with:
+          name: ${{ matrix.plugin }}-${{ matrix.platform }}
+          path: out/

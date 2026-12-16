@@ -1,3 +1,7 @@
 [env]
 # audiopus_sys builds Opus from source without a system libopus, and its CMakeLists predates what CMake 4 accepts.
 CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+
+[target.x86_64-pc-windows-gnu]
+# Links libgcc and winpthread statically, so the DLL needs no MinGW runtime DLLs next to it.
+rustflags = ["-C", "target-feature=+crt-static"]
