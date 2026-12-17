@@ -21,7 +21,6 @@ var _corner: int = Corner.BOTTOM_RIGHT
 # live overlay without touching the persisted setting.
 var _overlay_corner: int = Corner.BOTTOM_RIGHT
 var _margin: int = 20
-var _ungrab_touch_on_minimize: bool = false
 var _quick_bar_amount: int = 3
 
 var _quick_bar: Macroboard = null
@@ -50,15 +49,6 @@ func _init() -> void:
 		20,
 		"Distance in pixels from the screen edges to the restore button"
 	)
-	config.add_bool(
-		"Ungrab touch device while minimized",
-		"ungrab_touch_on_minimize",
-		false,
-		(
-			"By default the touch device (if the Touch plugin is active) stays grabbed while "
-			+ "minimized. Enable this to release it until the app is restored."
-		)
-	)
 	config.add_int(
 		"Quick action bar buttons",
 		"quick_bar_amount",
@@ -74,7 +64,6 @@ func handle_config() -> void:
 	var data: Dictionary = config.get_as_dict()
 	_corner = data["corner"]
 	_margin = data["margin"]
-	_ungrab_touch_on_minimize = data["ungrab_touch_on_minimize"]
 	_quick_bar_amount = data["quick_bar_amount"]
 
 	sync_quick_bar_config()
@@ -102,9 +91,6 @@ func _minimize() -> void:
 	_previous_window_mode = get_window().mode
 	_minimize_confirmed = false
 	get_window().mode = Window.MODE_MINIMIZED
-
-	if _ungrab_touch_on_minimize:
-		_set_touch_grabbed(false)
 
 	_overlay_window = MinimizeOverlayWindow.new(self)
 	_overlay_window.restore_requested.connect(_on_restore_requested)
@@ -196,9 +182,6 @@ func _finish_restore() -> void:
 	_minimize_confirmed = false
 	if get_window().window_input.is_connected(_on_main_window_input):
 		get_window().window_input.disconnect(_on_main_window_input)
-
-	if _ungrab_touch_on_minimize:
-		_set_touch_grabbed(true)
 
 	detach_quick_bar()
 
@@ -303,17 +286,6 @@ func get_overlay_position(overlay_size: Vector2i) -> Vector2i:
 			)
 
 	return screen_position + offset
-
-
-func _set_touch_grabbed(grabbed: bool) -> void:
-	var touch_controller: PluginControllerBase = _get_touch_controller()
-	if not touch_controller:
-		return
-
-	if grabbed:
-		touch_controller.call("grab_device")
-	else:
-		touch_controller.call("ungrab_device")
 
 
 # Untyped calls: Touch is a separate plugin, its classes only exist when it's installed.
