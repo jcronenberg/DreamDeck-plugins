@@ -72,6 +72,8 @@ var _skip_next_state_update: bool = false
 var _polling: bool = false
 var _cur_data: Variant = null  # Last state response, used to check if changes happened
 var _cur_device_data: Variant = null  # Last devices response, used to check if changes happened
+# The device the last state poll or Soloist reported playing, empty while unknown or nothing plays
+var _playing_device: Dictionary = {}
 
 # Track progress state. Progress is tracked locally between polls via _progress_anchor_ms/
 # _progress_anchor_ticks (the progress and Time.get_ticks_msec() at the last known-good point)
@@ -588,6 +590,7 @@ func _on_state_response(response_code: int, data: Variant) -> void:
 	# This code happens when playback is not active
 	if response_code == HTTPClient.RESPONSE_NO_CONTENT:
 		playback_active = false
+		_set_playing_device({})
 		return
 	if response_code != HTTPClient.RESPONSE_OK or typeof(data) != TYPE_DICTIONARY:
 		if OS.has_feature("editor"):
@@ -623,6 +626,9 @@ func _set_state(data: Dictionary) -> void:
 	if _skip_next_state_update:
 		_skip_next_state_update = false
 		return
+
+	var device: Variant = data.get("device")
+	_set_playing_device(device if device is Dictionary else {})
 
 	# Don't need to update state if data hasn't changed
 	if _cur_data == data:
@@ -836,7 +842,7 @@ func _seek_to(position_ms: int) -> void:
 	)
 
 
-# Fills the device dropdown from [param data], selecting the currently active device.
+# Fills the device dropdown from [param data], selecting the device playing.
 func _generate_device_list(data: Array) -> void:
 	# Only regenerate if something changed
 	if _cur_device_data == data:
@@ -853,18 +859,50 @@ func _generate_device_list(data: Array) -> void:
 	if device_list.is_empty():
 		_add_device_placeholder()
 		return
-	# -1 until a device reports is_active, so the fallback below only kicks in when none does
-	var active_index: int = -1
 	for i in device_list.size():
 		%DeviceOptions.add_item(device_list[i]["name"], i)
-		if device_list[i]["is_active"]:
-			active_index = i
-			_controller.last_active_device_id = device_list[i]["id"]
+	_select_playing_device()
 
-	# Keep last active device selected instead of falling back to the first device in the list.
-	if active_index < 0:
-		active_index = maxi(_find_device_index(_controller.last_active_device_id), 0)
-	%DeviceOptions.select(active_index)
+
+func _set_playing_device(device: Dictionary) -> void:
+	if device == _playing_device:
+		return
+	_playing_device = device
+	_select_playing_device()
+
+
+# A playing device that isn't listed, e.g. Sonos, is only named, so any listed one can be picked
+# to move playback away from it.
+func _select_playing_device() -> void:
+	if device_list.is_empty():
+		return
+	var index: int = _find_playing_device_index()
+	if index >= 0:
+		_controller.last_active_device_id = device_list[index]["id"]
+		%DeviceOptions.select(index)
+	elif playback_active and not _playing_device.is_empty():
+		%DeviceOptions.show_unlisted(SpotifyDeviceButton.device_field(_playing_device, "name"))
+	else:
+		# Nothing plays, the play button resumes playback on the last active device
+		%DeviceOptions.select(maxi(_find_device_index(_controller.last_active_device_id), 0))
+
+
+# Index of _playing_device in device_list, by name if it has no id, e.g. Soloist's.
+func _find_playing_device_index() -> int:
+	if _playing_device.is_empty():
+		# No state yet, or nothing plays
+		for i in device_list.size():
+			if device_list[i]["is_active"]:
+				return i
+		return -1
+	var device_id: String = SpotifyDeviceButton.device_field(_playing_device, "id")
+	if not device_id.is_empty():
+		return _find_device_index(device_id)
+	var device_name: String = SpotifyDeviceButton.device_field(_playing_device, "name")
+	for i in device_list.size():
+		if not device_name.is_empty() and device_list[i]["name"] == device_name:
+			return i
+	return -1
 
 
 # Index of [param device_id] in device_list, or -1 if it's not (or no longer) present.
@@ -1041,6 +1079,12 @@ func _on_progress_slider_drag_ended(value_changed: bool) -> void:
 
 func _on_device_options_item_selected(index: int) -> void:
 	var device: Dictionary = device_list[index]
+	if playback_active:
+		# Shown right away, the next state corrects it if the transfer fails
+		_playing_device = device
+	else:
+		# Stays selected for the play button, see _select_playing_device()
+		_controller.last_active_device_id = device["id"]
 	# Soloist takes over right away, without the Web API's transfer delay
 	if (
 		_soloist != null
@@ -1110,6 +1154,7 @@ func _apply_soloist_state() -> void:
 
 	var item: Dictionary = _soloist.item
 	playback_active = _soloist.status != "idle" and not item.is_empty()
+	_set_playing_device({"name": _controller.get_soloist_device_name()} if playback_active else {})
 	_apply_volume(_soloist.volume, true)
 
 	shuffle_state = _soloist.shuffle

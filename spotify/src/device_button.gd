@@ -13,6 +13,7 @@ const HOVER_COLOR: Color = Color(1, 1, 1, 0.06)
 const PRESSED_COLOR: Color = Color(1, 1, 1, 0.1)
 const CORNER_RADIUS: int = 8
 const ROW_PADDING: float = 16.0
+const UNLISTED_TEXT: String = "Other device"
 # Looks like an OptionButton, a type variation of that doesn't resolve for a Button
 const STYLE_NAMES: Array[StringName] = [&"normal", &"hover", &"pressed", &"disabled", &"focus"]
 const COLOR_NAMES: Array[StringName] = [
@@ -92,6 +93,19 @@ func get_item_count() -> int:
 func select(index: int) -> void:
 	selected = index if index >= 0 and index < _items.size() else -1
 	text = _items[selected] if selected >= 0 else ""
+
+
+## Selects nothing and shows [param device_name] instead, for a device playing that isn't listed,
+## e.g. Sonos. Every item can then be picked to move playback.
+func show_unlisted(device_name: String) -> void:
+	selected = -1
+	text = device_name if not device_name.is_empty() else UNLISTED_TEXT
+
+
+## A device's id or name from the Web API, which can be null, as a String.
+static func device_field(device: Dictionary, key: String) -> String:
+	var value: Variant = device.get(key)
+	return value if value is String else ""
 
 
 # Lists the items as they are now. Changes while it's open only show the next time, so nothing

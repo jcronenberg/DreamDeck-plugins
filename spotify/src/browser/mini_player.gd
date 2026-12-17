@@ -58,6 +58,8 @@ var _devices_data: Array = []
 # The device playing as last reported, by name while Soloist reports it
 var _device_id: String = ""
 var _device_name: String = ""
+# False until a state names the device playing, which may have neither id nor name
+var _device_known: bool = false
 var _progress_row: HBoxContainer = HBoxContainer.new()
 var _progress_slider: HSlider = HSlider.new()
 var _position_label: Label = SpotifyTapButton.create_label("0:00", 14, 0.6)
@@ -207,7 +209,10 @@ func _on_state_response(response_code: int, data: Variant) -> void:
 		_show_options(bool(data.get("shuffle_state", false)), str(data.get("repeat_state", "off")))
 		var device: Variant = data.get("device")
 		if typeof(device) == TYPE_DICTIONARY:
-			_show_device(str(device.get("id", "")), str(device.get("name", "")))
+			_show_device(
+				SpotifyDeviceButton.device_field(device, "id"),
+				SpotifyDeviceButton.device_field(device, "name")
+			)
 	elif response_code == HTTPClient.RESPONSE_NO_CONTENT:
 		# Nothing is playing on any device
 		_show(false, {})
@@ -235,12 +240,15 @@ func _show(is_playing: bool, item: Dictionary) -> void:
 # Selects the device playing, identified by [param device_id], or by [param device_name] if
 # that's empty.
 func _show_device(device_id: String, device_name: String) -> void:
-	if device_id == _device_id and device_name == _device_name:
+	if _device_known and device_id == _device_id and device_name == _device_name:
 		return
+	_device_known = true
 	_device_id = device_id
 	_device_name = device_name
 	if not _select_device():
-		# A device that came up since the list was fetched
+		if not _devices.is_empty():
+			_device_button.show_unlisted(_device_name)
+		# Maybe a device that came up since the list was fetched
 		_request_devices()
 
 
@@ -253,9 +261,9 @@ func _select_device() -> bool:
 
 
 func _is_current_device(device: Dictionary) -> bool:
-	if _device_id.is_empty():
-		return device.get("name") == _device_name
-	return device.get("id") == _device_id
+	if not _device_id.is_empty():
+		return device.get("id") == _device_id
+	return not _device_name.is_empty() and device.get("name") == _device_name
 
 
 func _request_devices() -> void:
@@ -289,7 +297,10 @@ func _show_devices(devices: Array) -> void:
 		_device_button.set_item_disabled(0, true)
 		_device_button.select(0)
 	elif not _select_device():
-		_device_button.select(-1)
+		if _device_known:
+			_device_button.show_unlisted(_device_name)
+		else:
+			_device_button.select(-1)
 
 
 func _on_device_selected(index: int) -> void:
