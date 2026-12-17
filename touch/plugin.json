@@ -3,7 +3,7 @@
   "description": "A plugin to grab a touch device on linux so it doesn't move the mouse cursor anymore, but exclusively interact with this application.\nOnly use this when required and other monitors are connected, otherwise native input is preferred.\nTouches outside DreamDeck are passed on to the system through a virtual copy of the device, which requires write access to /dev/uinput.",
   "icon_path": "assets/touch.png",
   "allow_os": ["Linux", "FreeBSD"],
-  "version": "0.1.1",
+  "version": "0.2.0",
   "min_api_version": "0.1.0",
   "platforms": ["linux.x86_64"]
 }
