@@ -54,12 +54,18 @@ func _on_settings_button_pressed() -> void:
 
 	settings.add_child(device_options)
 
+	var pass_through_editor: Config.BoolEditor = Config.BoolEditor.new(
+		controller.config.get_object("pass_through")
+	)
+	settings.add_child(pass_through_editor)
+
 	PopupManager.push_stack_item(
 		[settings],
 		func apply_and_save() -> bool:
 			var selected: int = device_options.get_selected()
 			var value: String = "" if selected <= 0 else device_options.get_item_text(selected)
 			controller.config.get_object("default_device").set_value(value)
+			controller.config.get_object("pass_through").set_value(pass_through_editor.get_value())
 			controller.config.save()
 			controller.handle_config()
 			return true

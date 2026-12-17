@@ -24,6 +24,7 @@ var _device_max_abs_y: int = -1  # Device's maximum value for ABS_X events.
 var _divide_x_by: float = 0.0  # Amount to divide X by based on screen size and device's max values.
 var _divide_y_by: float = 0.0  # Amount to divide Y by based on screen size and device's max values.
 var _default_device: String  # Default device string.
+var _pass_through: bool = true
 var _debug_cursor: ColorRect = null  # Debug cursor instance. Will only be set if in editor.
 
 # Native windows opted in via register_window(); embedded subwindows don't
@@ -36,6 +37,15 @@ var _last_target_window: Window = null
 
 func _init() -> void:
 	config.add_string("Default Device", "default_device", "")
+	config.add_bool(
+		"Pass other touches to the system",
+		"pass_through",
+		true,
+		(
+			"Touches outside DreamDeck's windows go to other applications instead of being "
+			+ "dropped. Requires write access to /dev/uinput."
+		)
+	)
 	plugin_name = PLUGIN_NAME
 
 
@@ -44,6 +54,7 @@ func _ready() -> void:
 
 	_grab_touch_devices_script = TouchNative.new_device()
 	add_child(_grab_touch_devices_script)
+	_grab_touch_devices_script.set_pass_through(_pass_through)
 
 	get_tree().get_root().connect("size_changed", _on_main_window_resized)
 	# Need to trigger it once on ready to populate values on startup
@@ -60,6 +71,10 @@ func handle_config() -> void:
 	var data: Dictionary = config.get_as_dict()
 
 	_default_device = data["default_device"]
+	_pass_through = data["pass_through"]
+	# Null on the first call, from super() in _ready.
+	if _grab_touch_devices_script:
+		_grab_touch_devices_script.set_pass_through(_pass_through)
 
 
 ## Get default device set by config.
@@ -172,7 +187,7 @@ func _handle_event() -> void:
 
 	var target_window: Window
 	if _pressed:
-		target_window = _resolve_target_window()
+		target_window = _resolve_target_window(Vector2(_x_coord, _y_coord))
 		if not target_window:
 			return
 		_last_target_window = target_window
@@ -196,11 +211,16 @@ func _handle_event() -> void:
 		target_window.push_input(event)
 
 
+## Function for [GrabTouchDevice] when a touch starts, with the device's raw
+## coordinates. Returns false if it should be passed on to the system.
+func claims_touch(raw_x: int, raw_y: int) -> bool:
+	return _resolve_target_window(Vector2(raw_x / _divide_x_by, raw_y / _divide_y_by)) != null
+
+
 # Registered windows win over the main one since they're expected to sit on
 # top (Godot doesn't expose the OS stacking order), even when it's fullscreen.
 # A minimized main window is excluded - its reported geometry is stale.
-func _resolve_target_window() -> Window:
-	var point: Vector2 = Vector2(_x_coord, _y_coord)
+func _resolve_target_window(point: Vector2) -> Window:
 	for window in _registered_windows:
 		if is_instance_valid(window) and window.visible and _window_rect(window).has_point(point):
 			return window
@@ -253,6 +273,7 @@ func _calculate_divide_by() -> void:
 	if _device_max_abs_x == -1 or _device_max_abs_y == -1:
 		_divide_x_by = 1
 		_divide_y_by = 1
+		return
 	_divide_x_by = _device_max_abs_x / float(DisplayServer.screen_get_size().x)
 	_divide_y_by = _device_max_abs_y / float(DisplayServer.screen_get_size().y)
 
