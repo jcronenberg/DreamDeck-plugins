@@ -81,8 +81,8 @@ func add_item(label: String, _id: int = -1) -> void:
 	_disabled.append(false)
 
 
-func set_item_disabled(index: int, disabled: bool) -> void:
-	_disabled[index] = disabled
+func set_item_disabled(index: int, item_disabled: bool) -> void:
+	_disabled[index] = item_disabled
 
 
 func get_item_count() -> int:
@@ -143,10 +143,10 @@ func _update_arrow() -> void:
 		icon = _arrow_up if _opens_up() else _arrow_down
 
 
-func _create_row(label: String, disabled: bool, is_selected: bool) -> Button:
+func _create_row(label: String, row_disabled: bool, is_selected: bool) -> Button:
 	var row: Button = Button.new()
 	row.text = label
-	row.disabled = disabled
+	row.disabled = row_disabled
 	row.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	row.focus_mode = Control.FOCUS_NONE
 	row.custom_minimum_size.y = ROW_HEIGHT
