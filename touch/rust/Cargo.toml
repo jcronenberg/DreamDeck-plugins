@@ -11,4 +11,4 @@ crate-type = ["cdylib"]
 [dependencies]
 evdev = "0.13.2"
 godot = { git = "https://github.com/godot-rust/gdext", branch = "master" }
-nix = { version = "0.31.3", features = ["event", "fs"] }
+nix = { version = "0.32.0", features = ["event"] }
