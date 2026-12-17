@@ -36,6 +36,10 @@ var _overlay_screen: int = 0
 # treated as an external restore instead of the still-in-flight minimize.
 var _minimize_confirmed: bool = false
 
+# Frame in which the last misrouted touch was forwarded to the overlay. See
+# [method _on_main_window_input].
+var _forwarded_touch_frame: int = -1
+
 
 func _init() -> void:
 	plugin_name = PLUGIN_NAME
@@ -111,7 +115,35 @@ func _minimize() -> void:
 	if touch_controller:
 		touch_controller.call("register_window", _overlay_window)
 
+	get_window().window_input.connect(_on_main_window_input)
 	set_process(true)
+
+
+# Godot's X11 backend sends all native touches to the main window, so while
+# minimized these are the overlay's, in its local coordinates. Not gated on
+# MODE_MINIMIZED: some window managers never report it.
+func _on_main_window_input(event: InputEvent) -> void:
+	if not _is_touch_event(event) or not is_instance_valid(_overlay_window):
+		return
+
+	_forwarded_touch_frame = Engine.get_process_frames()
+	_overlay_window.push_input(event)
+
+
+# Per frame, so the rest of the tap that restored the window, no longer
+# forwarded, can't press anything in the main window either.
+func _input(event: InputEvent) -> void:
+	if _forwarded_touch_frame == Engine.get_process_frames() and _is_touch_event(event):
+		get_viewport().set_input_as_handled()
+
+
+# Buttons react to the touches, other controls to the emulated mouse events.
+func _is_touch_event(event: InputEvent) -> bool:
+	return (
+		event is InputEventScreenTouch
+		or event is InputEventScreenDrag
+		or event.device == InputEvent.DEVICE_ID_EMULATION
+	)
 
 
 # Polls for an external restore (OS taskbar, Alt-Tab, window manager shortcut, ...),
@@ -162,6 +194,8 @@ func _move_to_corner(corner: int) -> void:
 func _finish_restore() -> void:
 	set_process(false)
 	_minimize_confirmed = false
+	if get_window().window_input.is_connected(_on_main_window_input):
+		get_window().window_input.disconnect(_on_main_window_input)
 
 	if _ungrab_touch_on_minimize:
 		_set_touch_grabbed(true)
