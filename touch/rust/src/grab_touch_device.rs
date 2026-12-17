@@ -5,7 +5,6 @@ use evdev::{
 };
 use godot::prelude::*;
 use nix::sys::epoll;
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -27,8 +26,6 @@ macro_rules! PARSE_EVENT {
 pub struct GrabTouchDevice {
     /// The current device
     device: Option<Device>,
-    /// String is formatted like this: "{id}: {name}"
-    device_list: Option<HashMap<String, usize>>,
     /// State of device
     grabbed: bool,
     /// Timer for trying to reconnect
@@ -62,15 +59,17 @@ pub struct GrabTouchDevice {
     base: Base<Node>,
 }
 
-/// Input devices, without our own pass-through device at `exclude`. Device ids index
-/// into this, so creating the pass-through device mustn't shift them.
-fn enumerate_devices(exclude: Option<&Path>) -> Vec<Device> {
-    let mut devices = evdev::enumerate()
-        .filter(|(path, _)| Some(path.as_path()) != exclude)
+/// Touch devices, without our own pass-through device at `exclude`, which has the same
+/// name as the real one.
+fn enumerate_devices(exclude: Option<&Path>) -> impl Iterator<Item = Device> + '_ {
+    evdev::enumerate()
+        .filter(move |(path, _)| Some(path.as_path()) != exclude)
         .map(|t| t.1)
-        .collect::<Vec<_>>();
-    devices.reverse();
-    devices
+        .filter(|d| {
+            d.supported_absolute_axes().is_some_and(|axes| {
+                axes.contains(AbsoluteAxisCode::ABS_X) && axes.contains(AbsoluteAxisCode::ABS_Y)
+            })
+        })
 }
 
 /// Builds a uinput device with the same name, ids and capabilities as `device`, so the
@@ -156,26 +155,17 @@ impl GrabTouchDevice {
         if self.grabbed {
             self.ungrab_device();
         }
+        // Not kept on failure, it could be grabbed again while another one is picked
+        self.device = None;
 
-        if self.device_list.is_none() {
-            return Err("No devices registered".into());
-        }
-
-        // Get id from device_list by matching name
         let device_name: &String = match &self.device_name {
             Some(device_name) => device_name,
             None => return Err("No device name set".into()),
         };
-        let id: usize = *match self.device_list.as_ref().unwrap().get(device_name) {
-            Some(id) => id,
-            None => return Err("Device not found".into()),
-        };
-
-        // Get device by id
+        // By name, input devices can change places whenever one is added or removed
         let device = enumerate_devices(self.virtual_node.as_deref())
-            .into_iter()
-            .nth(id)
-            .unwrap();
+            .find(|d| d.name() == Some(device_name.as_str()))
+            .ok_or("Device not found")?;
 
         // Nonblocking stuff
         device.set_nonblocking(true)?;
@@ -342,11 +332,19 @@ impl GrabTouchDevice {
         }
     }
 
+    /// Stops using any device
+    #[func]
+    fn clear_device(&mut self) {
+        if self.grabbed {
+            self.ungrab_device();
+        }
+        self.device = None;
+        self.device_name = None;
+    }
+
     /// Set self.device by specified name
     #[func]
     fn set_device(&mut self, name: String) -> Variant {
-        self._get_devices();
-
         self.device_name = Some(name);
 
         if let Err(e) = self._set_device() {
@@ -356,48 +354,15 @@ impl GrabTouchDevice {
         true.to_variant()
     }
 
-    /// Reconnect device the current device
-    /// This is for a manual call by the handler
-    #[func]
-    fn reconnect_device(&mut self) {
-        if let Some(device_name) = &self.device_name {
-            self.set_device(device_name.clone());
-        }
-    }
-
-    /// Internal function that populates self.device_list
-    /// Only devices that support AbsoluteAxisTypes are listed
-    fn _get_devices(&mut self) {
-        // Only refresh self.device_list if change in input_dir occurred
-        if !self._compare_input_dir() {
-            return;
-        }
-
-        let devices = enumerate_devices(self.virtual_node.as_deref());
-        let mut device_map: HashMap<String, usize> = HashMap::new();
-        for (i, d) in devices.iter().enumerate() {
-            if d.supported_absolute_axes().is_some_and(|axes| {
-                axes.contains(AbsoluteAxisCode::ABS_X) && axes.contains(AbsoluteAxisCode::ABS_Y)
-            }) {
-                device_map.insert(d.name().unwrap_or("Unnamed device").to_string(), i);
-            }
-        }
-        self.device_list = Some(device_map);
-    }
-
-    /// Get all devices that support AbsoluteAxisTypes
+    /// Names of all touch devices, sorted
     #[func]
     fn get_devices(&mut self) -> PackedStringArray {
-        self._get_devices();
-
-        let mut device_list_string: Vec<GString> = Vec::new();
-        if let Some(device_list) = &self.device_list {
-            for n in device_list.keys() {
-                device_list_string.push(n.as_str().into());
-            }
-        }
-        device_list_string.reverse();
-        PackedStringArray::from_iter(device_list_string)
+        let mut names: Vec<String> = enumerate_devices(self.virtual_node.as_deref())
+            .map(|d| d.name().unwrap_or("Unnamed device").to_string())
+            .collect();
+        names.sort();
+        names.dedup();
+        PackedStringArray::from_iter(names.iter().map(|name| GString::from(name.as_str())))
     }
 
     /// Grab the current self.device, set self.grabbed accordingly
@@ -430,7 +395,10 @@ impl GrabTouchDevice {
     #[func]
     fn ungrab_device(&mut self) {
         if let Some(device) = self.device.as_mut() {
-            device.ungrab().unwrap();
+            // Fails if the device is gone, which releases the grab anyway
+            if let Err(e) = device.ungrab() {
+                godot_warn!("Touch: Failed to ungrab device: {e}");
+            }
             self.grabbed = false;
         }
         self._reset_touch_state();
@@ -461,7 +429,6 @@ impl INode for GrabTouchDevice {
     fn init(base: Base<Self::Base>) -> Self {
         GrabTouchDevice {
             device: None,
-            device_list: None,
             grabbed: false,
             retry_device: 0.0,
             try_grab: false,

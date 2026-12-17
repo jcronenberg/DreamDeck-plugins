@@ -4,7 +4,10 @@ extends PluginLoaderBase
 
 func _init():
 	plugin_name = "Touch"
-	scenes = {"Touch": "res://plugins/touch/scenes/touch.tscn"}
+	scenes = {
+		"Device picker": "res://plugins/touch/scenes/device_picker.tscn",
+		"Grab toggle": "res://plugins/touch/scenes/grab_toggle.tscn",
+	}
 	controllers = {"TouchController": "res://plugins/touch/scripts/touch_controller.gd"}
 	has_settings = true
 	actions = [
@@ -27,33 +30,6 @@ func _on_settings_button_pressed() -> void:
 
 	var settings: VBoxContainer = VBoxContainer.new()
 	settings.name = "Settings"
-	settings.add_theme_constant_override("separation", 10)
-
-	var label: Label = Label.new()
-	label.text = "Default Device"
-	settings.add_child(label)
-
-	var device_options: OptionButton = OptionButton.new()
-	device_options.add_item("None")
-	device_options.add_separator()
-
-	var devices: PackedStringArray = controller.get_devices()
-	for device in devices:
-		device_options.add_item(device)
-
-	var default_device: String = controller.get_default_device()
-	if default_device == "":
-		device_options.select(0)
-	else:
-		var index: int = devices.find(default_device)
-		if index == -1:
-			# Not currently connected; still show it as the configured default.
-			device_options.add_item(default_device)
-			index = devices.size()
-		device_options.select(index + 2)
-
-	settings.add_child(device_options)
-
 	var pass_through_editor: Config.BoolEditor = Config.BoolEditor.new(
 		controller.config.get_object("pass_through")
 	)
@@ -62,11 +38,32 @@ func _on_settings_button_pressed() -> void:
 	PopupManager.push_stack_item(
 		[settings],
 		func apply_and_save() -> bool:
-			var selected: int = device_options.get_selected()
-			var value: String = "" if selected <= 0 else device_options.get_item_text(selected)
-			controller.config.get_object("default_device").set_value(value)
 			controller.config.get_object("pass_through").set_value(pass_through_editor.get_value())
 			controller.config.save()
 			controller.handle_config()
 			return true
 	)
+
+
+# Panels of the old combined scene, which was named after the plugin, get the picker.
+# Deferred, since panels request their scene before they're added to the tree.
+func plugin_load_scene(scene: String):
+	if scene == "Touch":
+		_migrate_old_panels.call_deferred()
+		return
+
+	super(scene)
+
+
+func _migrate_old_panels() -> void:
+	for node: Node in get_tree().get_nodes_in_group("layout_panels"):
+		var panel: LayoutPanel = node as LayoutPanel
+		if not panel or panel.plugin != plugin_name or panel.scene != "Touch":
+			continue
+
+		panel.scene = "Device picker"
+		panel.load_scene()
+		# A Layout, or a GroupLayout for panels inside a panel group
+		var layout: Node = panel.get_parent()
+		if layout.has_method("save"):
+			layout.call("save")
