@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-gnu]
+# Links libgcc and winpthread statically, so the DLL needs no MinGW runtime DLLs next to it.
+rustflags = ["-C", "target-feature=+crt-static"]

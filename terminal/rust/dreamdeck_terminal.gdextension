@@ -1,0 +1,10 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.1
+reloadable = true
+
+[libraries]
+linux.x86_64.debug = "res://plugins/terminal/rust/target/debug/libdreamdeck_terminal.so"
+linux.x86_64.release = "res://plugins/terminal/rust/target/release/libdreamdeck_terminal.so"
+windows.x86_64.debug = "res://plugins/terminal/rust/target/debug/dreamdeck_terminal.dll"
+windows.x86_64.release = "res://plugins/terminal/rust/target/release/dreamdeck_terminal.dll"
