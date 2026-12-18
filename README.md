@@ -58,6 +58,9 @@ Each plugin is a directory with a `plugin.json` and a `loader.gd`. Its files are
 - `platforms`: required for plugins with Rust. The platforms it's built for, named like Godot's feature tags
   (`linux.x86_64`, `windows.x86_64`).
 
+License texts of bundled third-party code or assets that the repo's MIT license doesn't cover go into a `licenses/`
+directory in the plugin. The release build copies them into the archive's `lib/`.
+
 ### GDExtension classes
 
 An installed plugin's GDExtension is loaded after GDScript has started, and GDScript only knows the native classes

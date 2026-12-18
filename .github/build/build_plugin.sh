@@ -128,6 +128,13 @@ with open(dst, "w") as f:
 EOF
 fi
 
+# Third-party license texts ship next to the native libraries, the only place an archive has for
+# files of its own.
+if [[ -d "$SRC/licenses" ]]; then
+	mkdir -p "$STAGE/lib"
+	cp "$SRC/licenses/"* "$STAGE/lib/"
+fi
+
 (cd "$PROJECT" && "$GODOT" --headless --import >"$TMP/import.log" 2>&1) || true
 if ! (cd "$PROJECT" && "$GODOT" --headless --export-pack PluginExport "$TMP/plugin.zip" >"$TMP/export.log" 2>&1); then
 	cat "$TMP/export.log" >&2
