@@ -16,13 +16,8 @@ signal device_changed(device_name: String)
 const PLUGIN_NAME = "Touch"
 
 var _grab_touch_devices_script: Node = null  # Touch device grabber.
-var _x_coord: float = -1  # Absolute X coordinate.
-var _y_coord: float = -1  # Absolute Y coordinate.
-var _x_diff: float = 0  # X coordinate delta to previous.
-var _y_diff: float = 0  # Y coordinate delta to previous.
-var _pressed: bool = false  # Touch down state.
-var _device_max_abs_x: int = -1  # Device's maximum value for ABS_X events.
-var _device_max_abs_y: int = -1  # Device's maximum value for ABS_X events.
+var _device_max_abs_x: int = -1  # Device's maximum X coordinate.
+var _device_max_abs_y: int = -1  # Device's maximum Y coordinate.
 var _divide_x_by: float = 0.0  # Amount to divide X by based on screen size and device's max values.
 var _divide_y_by: float = 0.0  # Amount to divide Y by based on screen size and device's max values.
 var _device: String = ""  # Picked device, saved as the default.
@@ -32,9 +27,11 @@ var _debug_cursor: ColorRect = null  # Debug cursor instance. Will only be set i
 # Native windows opted in via register_window(); embedded subwindows don't
 # need this since they already receive input through the main viewport.
 var _registered_windows: Array[Window] = []
-# Tracks which window a touch sequence started on, so its touch-up reaches
-# the same window even after leaving its bounds.
-var _last_target_window: Window = null
+# Touch index to the window its contact started on, which gets all its events
+# even after it left the window's bounds.
+var _contact_windows: Dictionary[int, Window] = {}
+# Touch index to its contact's last screen-local position.
+var _contact_positions: Dictionary[int, Vector2] = {}
 
 
 func _init() -> void:
@@ -136,8 +133,10 @@ func register_window(window: Window) -> void:
 ## Unregisters a window previously passed to [method register_window].
 func unregister_window(window: Window) -> void:
 	_registered_windows.erase(window)
-	if _last_target_window == window:
-		_last_target_window = null
+	for index in _contact_windows.keys():
+		if _contact_windows[index] == window:
+			_contact_windows.erase(index)
+			_contact_positions.erase(index)
 
 
 ## Tries to set device to [param device_name] and saves it as the default. An empty
@@ -169,66 +168,59 @@ func set_device(device_name: String) -> void:
 	_calculate_divide_by()
 
 
-## Function for [GrabTouchDevice] when a ABS_X event was registered.
-func abs_x_event(new_x: int) -> void:
-	if _x_coord > -1:
-		_x_diff = (new_x / _divide_x_by) - _x_coord
-
-	_x_coord = new_x / _divide_x_by
-	_handle_event()
-
-
-## Function for [GrabTouchDevice] when a ABS_Y event was registered.
-func abs_y_event(new_y: int) -> void:
-	if _y_coord > -1:
-		_y_diff = (new_y / _divide_y_by) - _y_coord
-
-	_y_coord = new_y / _divide_y_by
-	_handle_event()
-
-
-## Function for [GrabTouchDevice] when a key was pressed (touch down or up in this case).
-func key_event(state: bool) -> void:
-	_pressed = state
-	_handle_event()
-
-
-func _handle_event() -> void:
-	# This check is necessary because the button down event is the first event
-	# if we don't first set x and y it will use the previous position
-	if _x_coord <= -1 or _y_coord <= -1:
+## Function for [GrabTouchDevice] when a contact goes down, with the device's raw
+## coordinates. [param index] tells simultaneous contacts apart.
+func touch_down(index: int, raw_x: int, raw_y: int) -> void:
+	var point: Vector2 = _to_screen(raw_x, raw_y)
+	var window: Window = _resolve_target_window(point)
+	if not window:
 		return
 
-	var target_window: Window
-	if _pressed:
-		target_window = _resolve_target_window(Vector2(_x_coord, _y_coord))
-		if not target_window:
-			return
-		_last_target_window = target_window
-	elif _last_target_window and is_instance_valid(_last_target_window):
-		# Deliver touch-up to whichever window got the press, even if the
-		# coordinate has since left its bounds, to avoid a stuck "pressed" touch.
-		target_window = _last_target_window
-	elif get_window().mode != Window.MODE_MINIMIZED:
-		target_window = get_window()
-	else:
-		# Unmatched touch-up (e.g. press never landed on a window) while
-		# minimized - drop rather than leak to the hidden main window.
+	_contact_windows[index] = window
+	_contact_positions[index] = point
+	var event: InputEventScreenTouch = InputEventScreenTouch.new()
+	event.index = index
+	event.pressed = true
+	event.position = _to_window(point, window)
+	_send_event(event, window, event.position)
+
+
+## Function for [GrabTouchDevice] when a contact moved.
+func touch_move(index: int, raw_x: int, raw_y: int) -> void:
+	if not _contact_windows.has(index) or not is_instance_valid(_contact_windows[index]):
 		return
 
-	var event: InputEvent = _construct_touch_event(target_window)
-	if target_window == get_window():
-		# push_input() bypasses the global Input singleton's action/mouse-mask
-		# state, which other code (e.g. layout drag) relies on for the main window.
-		Input.parse_input_event(event)
-	else:
-		target_window.push_input(event)
+	var point: Vector2 = _to_screen(raw_x, raw_y)
+	var window: Window = _contact_windows[index]
+	var event: InputEventScreenDrag = InputEventScreenDrag.new()
+	event.index = index
+	event.position = _to_window(point, window)
+	event.relative = point - _contact_positions[index]
+	_contact_positions[index] = point
+	_send_event(event, window, event.position)
+
+
+## Function for [GrabTouchDevice] when a contact goes up.
+func touch_up(index: int) -> void:
+	if not _contact_windows.has(index):
+		return
+
+	var window: Window = _contact_windows[index]
+	var point: Vector2 = _contact_positions[index]
+	_contact_windows.erase(index)
+	_contact_positions.erase(index)
+	if not is_instance_valid(window):
+		return
+	var event: InputEventScreenTouch = InputEventScreenTouch.new()
+	event.index = index
+	event.position = _to_window(point, window)
+	_send_event(event, window, event.position)
 
 
 ## Function for [GrabTouchDevice] when a touch starts, with the device's raw
 ## coordinates. Returns false if it should be passed on to the system.
 func claims_touch(raw_x: int, raw_y: int) -> bool:
-	return _resolve_target_window(Vector2(raw_x / _divide_x_by, raw_y / _divide_y_by)) != null
+	return _resolve_target_window(_to_screen(raw_x, raw_y)) != null
 
 
 # Registered windows win over the main one since they're expected to sit on
@@ -257,28 +249,26 @@ func _window_rect(window: Window) -> Rect2:
 	return Rect2(window.get_position() - DisplayServer.screen_get_position(), window.get_size())
 
 
-func _construct_touch_event(target_window: Window) -> InputEvent:
-	var event: InputEvent
-	if not _pressed or _x_diff == 0 and _y_diff == 0:
-		event = InputEventScreenTouch.new()
-		event.pressed = _pressed
+func _to_screen(raw_x: int, raw_y: int) -> Vector2:
+	return Vector2(raw_x / _divide_x_by, raw_y / _divide_y_by)
+
+
+# [param point] is screen-local.
+func _to_window(point: Vector2, window: Window) -> Vector2:
+	return point - _window_rect(window).position
+
+
+# [param window_position] is the event's position, only for the debug cursor.
+func _send_event(event: InputEvent, window: Window, window_position: Vector2) -> void:
+	if _debug_cursor and window == get_window():
+		_debug_cursor.position = window_position
+
+	if window == get_window():
+		# push_input() bypasses the global Input singleton's action/mouse-mask
+		# state, which other code (e.g. layout drag) relies on for the main window.
+		Input.parse_input_event(event)
 	else:
-		event = InputEventScreenDrag.new()
-		event.relative = Vector2(_x_diff, _y_diff)
-		_x_diff = 0
-		_y_diff = 0
-
-	event.position = Vector2(_x_coord, _y_coord) - _window_rect(target_window).position
-	if _debug_cursor and target_window == get_window():
-		_debug_cursor.position = event.position
-
-	if not _pressed:
-		_x_coord = -1
-		_y_coord = -1
-		_x_diff = 0
-		_y_diff = 0
-
-	return event
+		window.push_input(event)
 
 
 # Calculates [member _divide_x_by] and [member _divide_y_by].
