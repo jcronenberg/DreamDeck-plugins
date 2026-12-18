@@ -104,6 +104,12 @@ func _init() -> void:
 		"Allows OSC 52, which e.g. tmux and Neovim use to copy, also over SSH."
 	)
 	config.add_bool(
+		"Open the on-screen keyboard",
+		"open_keyboard",
+		true,
+		'On tap, when "Auto-open on-screen keyboard" is on in the DreamDeck settings.'
+	)
+	config.add_bool(
 		"Ignore Escape",
 		"ignore_escape",
 		false,
@@ -357,7 +363,11 @@ func _on_view_tapped() -> void:
 	if not _view.is_running():
 		_start()
 		return
-	if ConfigLoader.get_config()["osk_auto_open"] and not OnscreenKeyboard.is_open():
+	if (
+		config.get_as_dict()["open_keyboard"]
+		and ConfigLoader.get_config()["osk_auto_open"]
+		and not OnscreenKeyboard.is_open()
+	):
 		OnscreenKeyboard.open()
 		_opened_keyboard = true
 
