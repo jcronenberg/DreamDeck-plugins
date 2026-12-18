@@ -69,6 +69,8 @@ pub struct GrabTouchDevice {
     device: Option<RawDevice>,
     /// State of device
     grabbed: bool,
+    /// Whether the device should be grabbed, so it's grabbed again after reconnecting
+    want_grab: bool,
     /// Timer for trying to reconnect
     retry_device: f64,
     /// Flag to try and grab the device for set amount of time
@@ -207,7 +209,7 @@ impl GrabTouchDevice {
     fn _set_device(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         // Ensure that if a device is already grabbed we ungrab it first
         if self.grabbed {
-            self.ungrab_device();
+            self._ungrab();
         }
         // Not kept on failure, it could be grabbed again while another one is picked
         self.device = None;
@@ -571,8 +573,9 @@ impl GrabTouchDevice {
     /// Stops using any device
     #[func]
     fn clear_device(&mut self) {
+        self.want_grab = false;
         if self.grabbed {
-            self.ungrab_device();
+            self._ungrab();
         }
         self.device = None;
         self.device_name = None;
@@ -601,9 +604,25 @@ impl GrabTouchDevice {
         PackedStringArray::from_iter(names.iter().map(|name| GString::from(name.as_str())))
     }
 
-    /// Grab the current self.device, set self.grabbed accordingly
+    /// Grabs the current device, now or once it's connected. Returns true, or the error.
     #[func]
     fn grab_device(&mut self) -> Variant {
+        self.want_grab = true;
+        match self._grab() {
+            Ok(()) => true.to_variant(),
+            Err(e) => e.to_variant(),
+        }
+    }
+
+    /// Ungrabs the current device, and keeps it from being grabbed when it reconnects
+    #[func]
+    fn ungrab_device(&mut self) {
+        self.want_grab = false;
+        self._ungrab();
+    }
+
+    /// Grab the current self.device, set self.grabbed accordingly
+    fn _grab(&mut self) -> Result<(), String> {
         if let Some(device) = self.device.as_mut() {
             // Discard any events that queued up in the kernel while ungrabbed so they
             // aren't replayed as stale touches once processing resumes.
@@ -611,7 +630,7 @@ impl GrabTouchDevice {
                 for _ in iterator {}
             }
             if let Err(e) = device.grab() {
-                return e.to_string().to_variant();
+                return Err(e.to_string());
             }
             // Values that don't change aren't reported again, so start from the current ones.
             if let Ok(state) = device.get_abs_state() {
@@ -631,12 +650,11 @@ impl GrabTouchDevice {
                 .any(|slot| slot[TRACKING_ID] != NO_CONTACT);
             self._create_virtual_device();
         }
-        true.to_variant()
+        Ok(())
     }
 
     /// Ungrab the current self.device, set self.grabbed accordingly
-    #[func]
-    fn ungrab_device(&mut self) {
+    fn _ungrab(&mut self) {
         if let Some(device) = self.device.as_mut() {
             // Fails if the device is gone, which releases the grab anyway
             if let Err(e) = device.ungrab() {
@@ -651,6 +669,30 @@ impl GrabTouchDevice {
     #[func]
     fn is_grabbed(&self) -> bool {
         self.grabbed
+    }
+
+    /// Opens the device again after input devices changed, and grabs it if it should be.
+    /// Returns whether that's done.
+    fn _reconnect(&mut self) -> bool {
+        if self._set_device().is_err() {
+            return false;
+        }
+        if !self.want_grab {
+            return true;
+        }
+        if self._grab().is_err() {
+            return false;
+        }
+        self._notify_grab_changed();
+        true
+    }
+
+    /// Lets the parent know the device was grabbed or lost on its own. Deferred, since
+    /// the parent checks back with this node, which is busy until this frame is done.
+    fn _notify_grab_changed(&mut self) {
+        if let Some(mut parent) = self.parent.clone() {
+            parent.call_deferred("grab_changed", &[]);
+        }
     }
 
     /// Returns true if something changed in input_dir
@@ -673,6 +715,7 @@ impl INode for GrabTouchDevice {
         GrabTouchDevice {
             device: None,
             grabbed: false,
+            want_grab: false,
             retry_device: 0.0,
             try_grab: false,
             device_name: None,
@@ -698,6 +741,15 @@ impl INode for GrabTouchDevice {
 
     /// Godot _physics_process function
     fn physics_process(&mut self, delta: f64) {
+        if self.parent.is_none() {
+            let parent = self.base_mut().get_parent();
+            if parent.is_none() {
+                godot_error!("Touch: failed to get parent");
+                return;
+            }
+            self.parent = parent;
+        }
+
         // If not connected, retry to connect
         if !self.grabbed {
             // Keep draining the device's event queue while ungrabbed so touches made
@@ -708,14 +760,16 @@ impl INode for GrabTouchDevice {
                 }
             }
 
-            if let Some(device) = self.device_name.clone() {
+            if self.device_name.is_some() {
                 // Store delta
                 self.retry_device += delta;
 
                 // Try grabbing the device multiple times when a new device is connected
                 // as sometimes it won't immediately grab the device
                 if self.try_grab && self.retry_device <= RETRY_TIMER / 2.0 {
-                    self.set_device(device.clone());
+                    if self._reconnect() {
+                        self.try_grab = false;
+                    }
                 } else if self.try_grab {
                     self.try_grab = false;
                 }
@@ -723,27 +777,16 @@ impl INode for GrabTouchDevice {
                 // If cumulative delta is over timer
                 if self.retry_device >= RETRY_TIMER {
                     if self._compare_input_dir() {
-                        self.try_grab = true;
-                        // Try to connect to device
-                        self.set_device(device.clone());
+                        self.try_grab = !self._reconnect();
                     }
 
                     // Reset timer
                     self.retry_device = 0.0;
                 }
-                return;
             }
+            return;
         }
 
-        // let mut parent = self.base_mut().get_parent().unwrap();
-        if self.parent.is_none() {
-            let parent = self.base_mut().get_parent();
-            if parent.is_none() {
-                godot_error!("Touch: failed to get parent");
-                return;
-            }
-            self.parent = parent;
-        }
         // Main loop when device is grabbed
         let Some(device) = self.device.as_mut() else {
             return;
@@ -762,6 +805,7 @@ impl INode for GrabTouchDevice {
                 self.grabbed = false;
                 self.try_grab = true;
                 self._reset_touch_state();
+                self._notify_grab_changed();
                 godot_print!("{}", e);
             }
         }

@@ -89,18 +89,28 @@ func get_devices() -> PackedStringArray:
 	return _grab_touch_devices_script.get_devices()
 
 
-## Grabs current device.
+## Grabs current device, now or once it's connected. It's also grabbed again
+## after reconnecting, until [method ungrab_device].
 func grab_device() -> void:
 	var ret: Variant = _grab_touch_devices_script.grab_device()
 	if typeof(ret) == TYPE_STRING:
 		push_warning("Failed grabbing device: " + ret)
-	grab_state_changed.emit(is_device_grabbed())
+	grab_changed()
 
 
 ## Ungrabs current device.
 func ungrab_device() -> void:
 	_grab_touch_devices_script.ungrab_device()
-	grab_state_changed.emit(is_device_grabbed())
+	grab_changed()
+
+
+## Function for [GrabTouchDevice] when the device was lost, or grabbed again after
+## reconnecting.
+func grab_changed() -> void:
+	var grabbed: bool = is_device_grabbed()
+	if grabbed:
+		_update_device_max()
+	grab_state_changed.emit(grabbed)
 
 
 ## Returns whether the current device is grabbed.
@@ -141,7 +151,7 @@ func unregister_window(window: Window) -> void:
 
 ## Tries to set device to [param device_name] and saves it as the default. An empty
 ## [param device_name] stops using any device.[br]
-## NOTE: Also tries to grab new device immediately.
+## NOTE: Also grabs the device, see [method grab_device].
 func set_device(device_name: String) -> void:
 	if device_name != _device:
 		_device = device_name
@@ -157,15 +167,8 @@ func set_device(device_name: String) -> void:
 	var ret: Variant = _grab_touch_devices_script.set_device(device_name)
 	if typeof(ret) == TYPE_STRING:
 		push_warning("Failed setting device: " + ret)
-		# The previous device got ungrabbed
-		grab_state_changed.emit(is_device_grabbed())
-		return
+	# A device that isn't connected yet gets grabbed once it is.
 	grab_device()
-	_device_max_abs_x = _grab_touch_devices_script.get_device_max_abs_x()
-	_device_max_abs_y = _grab_touch_devices_script.get_device_max_abs_y()
-	if _device_max_abs_x == -1 or _device_max_abs_y == -1:
-		push_warning("Failed to get device's maximum absolute values")
-	_calculate_divide_by()
 
 
 ## Function for [GrabTouchDevice] when a contact goes down, with the device's raw
@@ -269,6 +272,15 @@ func _send_event(event: InputEvent, window: Window, window_position: Vector2) ->
 		Input.parse_input_event(event)
 	else:
 		window.push_input(event)
+
+
+# The device's coordinate range can only be read while it's connected.
+func _update_device_max() -> void:
+	_device_max_abs_x = _grab_touch_devices_script.get_device_max_abs_x()
+	_device_max_abs_y = _grab_touch_devices_script.get_device_max_abs_y()
+	if _device_max_abs_x == -1 or _device_max_abs_y == -1:
+		push_warning("Failed to get device's maximum absolute values")
+	_calculate_divide_by()
 
 
 # Calculates [member _divide_x_by] and [member _divide_y_by].
