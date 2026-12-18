@@ -104,6 +104,12 @@ func _init() -> void:
 		"Allows OSC 52, which e.g. tmux and Neovim use to copy, also over SSH."
 	)
 	config.add_bool(
+		"Focus when shown",
+		"focus_on_show",
+		true,
+		'Takes the keyboard focus when the panel is switched to, e.g. with "Switch panel".'
+	)
+	config.add_bool(
 		"Open the on-screen keyboard",
 		"open_keyboard",
 		true,
@@ -218,6 +224,13 @@ static func find_panel(panel_name: String) -> TerminalPanel:
 		if panel._panel_name == panel_name:
 			return panel
 	return null
+
+
+func scene_show() -> void:
+	super()
+	if config.get_as_dict()["focus_on_show"] and not GlobalSignals.get_edit_state():
+		# Deferred: the panel is still becoming visible.
+		_view.grab_focus.call_deferred()
 
 
 func _on_entered_edit_mode() -> void:
