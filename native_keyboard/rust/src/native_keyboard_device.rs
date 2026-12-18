@@ -86,6 +86,19 @@ const KEY_MAP: &[(Key, KeyCode)] = &[
     (Key::F10, KeyCode::KEY_F10),
     (Key::F11, KeyCode::KEY_F11),
     (Key::F12, KeyCode::KEY_F12),
+    // Not KEY_SYSRQ like PC keyboards: with Alt locked, the kernel would treat the
+    // following keys as magic SysRq commands. xkb maps KEY_PRINT to Print as well.
+    (Key::PRINT, KeyCode::KEY_PRINT),
+    (Key::SCROLLLOCK, KeyCode::KEY_SCROLLLOCK),
+    (Key::PAUSE, KeyCode::KEY_PAUSE),
+    (Key::VOLUMEMUTE, KeyCode::KEY_MUTE),
+    (Key::VOLUMEDOWN, KeyCode::KEY_VOLUMEDOWN),
+    (Key::VOLUMEUP, KeyCode::KEY_VOLUMEUP),
+    // Godot's play key is the play/pause toggle media keys send.
+    (Key::MEDIAPLAY, KeyCode::KEY_PLAYPAUSE),
+    (Key::MEDIASTOP, KeyCode::KEY_STOPCD),
+    (Key::MEDIAPREVIOUS, KeyCode::KEY_PREVIOUSSONG),
+    (Key::MEDIANEXT, KeyCode::KEY_NEXTSONG),
 ];
 
 fn to_linux_key(key: Key) -> Option<KeyCode> {
