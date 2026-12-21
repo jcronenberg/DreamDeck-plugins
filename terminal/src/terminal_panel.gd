@@ -110,6 +110,12 @@ func _init() -> void:
 		'Takes the keyboard focus when the panel is switched to, e.g. with "Switch panel".'
 	)
 	config.add_bool(
+		"Keep the keyboard focus",
+		"keep_focus",
+		true,
+		"Takes the focus back when something other than a text field takes it, e.g. a button."
+	)
+	config.add_bool(
 		"Open the on-screen keyboard",
 		"open_keyboard",
 		true,
@@ -144,6 +150,8 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	_panels.erase(self)
+	if get_tree().process_frame.is_connected(_on_frame_while_held):
+		get_tree().process_frame.disconnect(_on_frame_while_held)
 	_update_action_names()
 
 
@@ -403,25 +411,45 @@ func _on_view_bell() -> void:
 
 func _on_view_focus_exited() -> void:
 	# Deferred, so the new focus owner is known.
-	_close_keyboard.call_deferred()
+	_after_focus_exited.call_deferred()
 
 
-func _close_keyboard() -> void:
-	if not _opened_keyboard or not is_inside_tree():
+func _after_focus_exited() -> void:
+	if not is_inside_tree():
 		return
-	# Another terminal or a text field still needs the keyboard.
 	var focus_owner: Control = get_viewport().gui_get_focus_owner()
-	if (
-		focus_owner
-		and (
-			focus_owner.get_class() == TerminalNative.CLASS
-			or focus_owner is LineEdit
-			or focus_owner is TextEdit
-		)
-	):
+	if focus_owner and _takes_typing(focus_owner):
 		return
-	_opened_keyboard = false
-	OnscreenKeyboard.close()
+	if (
+		config.get_as_dict()["keep_focus"]
+		and is_visible_in_tree()
+		and _view.focus_mode != FOCUS_NONE
+		and not GlobalSignals.get_edit_state()
+	):
+		# Waits for the release: a button that loses the focus while held cancels its press.
+		# Polled, as a popup opened by the press gets the release event.
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			if not get_tree().process_frame.is_connected(_on_frame_while_held):
+				get_tree().process_frame.connect(_on_frame_while_held)
+		else:
+			_view.grab_focus()
+		return
+	if _opened_keyboard:
+		_opened_keyboard = false
+		OnscreenKeyboard.close()
+
+
+# Runs after the frame's input, so the button has handled the release.
+func _on_frame_while_held() -> void:
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return
+	get_tree().process_frame.disconnect(_on_frame_while_held)
+	_after_focus_exited()
+
+
+# The controls that may take the focus from a terminal, and keep the on-screen keyboard open.
+static func _takes_typing(control: Control) -> bool:
+	return control.get_class() == TerminalNative.CLASS or control is LineEdit or control is TextEdit
 
 
 static func _update_action_names() -> void:
