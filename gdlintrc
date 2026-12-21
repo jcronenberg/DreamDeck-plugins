@@ -6,3 +6,5 @@ excluded_directories: !!set
 
 max-line-length: 120
 max-file-lines: 2000
+disable:
+  - max-returns
