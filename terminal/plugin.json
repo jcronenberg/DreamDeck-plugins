@@ -1,6 +1,6 @@
 {
   "plugin_name": "Terminal",
-  "description": "A terminal emulator panel that runs your shell or any other program. Buttons can type commands into it with the \"Send text to terminal\" action.",
+  "description": "A terminal emulator panel that runs your shell or any other program. Buttons can type commands and press keys in it with the \"Send text to terminal\" and \"Send keys to terminal\" actions.",
   "icon_path": "icons/terminal.svg",
   "version": "0.1.0",
   "min_api_version": "0.1.0",

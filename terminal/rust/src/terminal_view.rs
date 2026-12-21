@@ -243,7 +243,7 @@ impl IControl for TerminalView {
     fn gui_input(&mut self, event: Gd<InputEvent>) {
         let event = match event.try_cast::<InputEventKey>() {
             Ok(key) => {
-                if key.is_pressed() && self.handle_key(&key) {
+                if key.is_pressed() && !self.is_ignored(&key) && self.handle_key(&key) {
                     self.base_mut().accept_event();
                 }
                 return;
@@ -401,6 +401,22 @@ impl TerminalView {
         };
         self.scroll(Scroll::Bottom);
         self.write(bytes.into_bytes());
+    }
+
+    /// Handles [param event] like a key typed into the terminal. Returns whether it was used.
+    #[func]
+    fn send_key(&mut self, event: Gd<InputEventKey>) -> bool {
+        self.handle_key(&event)
+    }
+
+    /// Whether [param event] does anything in a terminal: sends something, scrolls or pastes.
+    /// Keys like F13 or Ctrl+1 do nothing.
+    #[func]
+    fn is_key_used(&self, event: Gd<InputEventKey>) -> bool {
+        let input = key_input(&event);
+        is_scroll_key(&input)
+            || is_paste_key(&input)
+            || keys::to_bytes(&input, TermMode::empty()).is_some()
     }
 
     /// Sets the faces for regular, bold, italic and bold italic text. Cells are sized by
@@ -606,27 +622,26 @@ impl TerminalView {
         });
     }
 
+    // Escape left to DreamDeck, only when typed: an action still sends it.
+    fn is_ignored(&self, event: &Gd<InputEventKey>) -> bool {
+        self.ignore_escape
+            && event.get_keycode() == Key::ESCAPE
+            && !(event.is_shift_pressed()
+                || event.is_ctrl_pressed()
+                || event.is_alt_pressed()
+                || event.is_meta_pressed())
+    }
+
     // Returns whether the key was used.
     fn handle_key(&mut self, event: &Gd<InputEventKey>) -> bool {
         if self.session.is_none() {
             return false;
         }
-        let key = event.get_keycode();
-        let shift = event.is_shift_pressed();
-        let ctrl = event.is_ctrl_pressed();
-        let alt = event.is_alt_pressed();
-        let meta = event.is_meta_pressed();
-        if self.ignore_escape && key == Key::ESCAPE && !(shift || ctrl || alt || meta) {
-            return false;
-        }
+        let input = key_input(event);
         let mode = self.mode();
 
-        if shift
-            && !ctrl
-            && SHIFT_SCROLL_KEYS.contains(&key)
-            && !mode.contains(TermMode::ALT_SCREEN)
-        {
-            self.scroll(match key {
+        if is_scroll_key(&input) && !mode.contains(TermMode::ALT_SCREEN) {
+            self.scroll(match input.key {
                 Key::PAGEUP => Scroll::PageUp,
                 Key::PAGEDOWN => Scroll::PageDown,
                 Key::HOME => Scroll::Top,
@@ -634,20 +649,12 @@ impl TerminalView {
             });
             return true;
         }
-        if shift && ctrl && key == Key::V {
+        if is_paste_key(&input) {
             let text = DisplayServer::singleton().clipboard_get();
             self.write_text(text, true);
             return true;
         }
 
-        let input = KeyInput {
-            key,
-            unicode: event.get_unicode(),
-            shift,
-            ctrl,
-            alt,
-            meta,
-        };
         // Modifiers alone send nothing, but they're still the terminal's keys.
         let Some(bytes) = keys::to_bytes(&input, mode) else {
             return true;
@@ -912,4 +919,24 @@ fn check_program(
     _is_shell: bool,
 ) -> Result<(), String> {
     Ok(())
+}
+
+fn key_input(event: &Gd<InputEventKey>) -> KeyInput {
+    KeyInput {
+        key: event.get_keycode(),
+        unicode: event.get_unicode(),
+        shift: event.is_shift_pressed(),
+        ctrl: event.is_ctrl_pressed(),
+        alt: event.is_alt_pressed(),
+        meta: event.is_meta_pressed(),
+    }
+}
+
+// Scrolls the scrollback instead, outside the alternate screen.
+fn is_scroll_key(input: &KeyInput) -> bool {
+    input.shift && !input.ctrl && SHIFT_SCROLL_KEYS.contains(&input.key)
+}
+
+fn is_paste_key(input: &KeyInput) -> bool {
+    input.shift && input.ctrl && input.key == Key::V
 }

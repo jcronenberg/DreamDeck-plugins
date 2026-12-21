@@ -50,7 +50,10 @@ func _init() -> void:
 		"Name",
 		"name",
 		"",
-		'Lets buttons type into this terminal with the action "Send text to terminal".'
+		(
+			'Lets buttons type into this terminal with the actions "Send text to terminal" and'
+			+ ' "Send keys to terminal".'
+		)
 	)
 	config.add_string(
 		"Command",
@@ -125,7 +128,10 @@ func _init() -> void:
 		"Ignore Escape",
 		"ignore_escape",
 		false,
-		"Leaves Escape to DreamDeck, e.g. to toggle the menu. Programs still get it from Ctrl+[."
+		(
+			"Leaves Escape to DreamDeck, e.g. to toggle the menu. Programs still get it from Ctrl+["
+			+ ' and from the action "Send keys to terminal".'
+		)
 	)
 
 
@@ -222,6 +228,21 @@ func send_text(text: String, press_enter: bool) -> bool:
 	if press_enter:
 		_view.write_text("\n", false)
 	return true
+
+
+## Presses [param events] in the terminal. Returns false if the program has exited, as keys like
+## Ctrl+C or q would stop it again right after a restart.
+func send_keys(events: Array[InputEventKey]) -> bool:
+	if not _view.is_running():
+		return false
+	for event: InputEventKey in events:
+		_view.send_key(event)
+	return true
+
+
+## Whether [param event] does anything in a terminal; keys like F13 or Ctrl+1 don't.
+func is_key_used(event: InputEventKey) -> bool:
+	return _view.is_key_used(event)
 
 
 ## The panel named [param panel_name], null if there is none.
