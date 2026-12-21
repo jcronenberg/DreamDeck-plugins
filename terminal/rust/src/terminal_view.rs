@@ -33,6 +33,9 @@ const MOUSE_POINTER: i32 = -1;
 const TAP_SLOP: f32 = 12.0;
 const WHEEL_LINES: f32 = 3.0;
 const SHIFT_SCROLL_KEYS: [Key; 4] = [Key::PAGEUP, Key::PAGEDOWN, Key::HOME, Key::END];
+const ZOOM_STEP: i32 = 2;
+const MIN_FONT_SIZE: i32 = 6;
+const MAX_FONT_SIZE: i32 = 96;
 
 type TermLock = Arc<FairMutex<Term<Listener>>>;
 
@@ -100,7 +103,9 @@ pub struct TerminalView {
     exit_code: i64,
     grid_size: GridSize,
     fonts: Option<Fonts>,
+    // The configured size; zoom is added on top until it changes.
     font_size: i32,
+    zoom: i32,
     metrics: Metrics,
     palette: Palette,
     scrollback_lines: usize,
@@ -129,6 +134,7 @@ impl IControl for TerminalView {
             },
             fonts: None,
             font_size: DEFAULT_FONT_SIZE,
+            zoom: 0,
             metrics: Metrics::default(),
             palette: Palette::default(),
             scrollback_lines: DEFAULT_SCROLLBACK,
@@ -231,7 +237,7 @@ impl IControl for TerminalView {
         let mut renderer = Renderer {
             canvas,
             fonts,
-            font_size: self.font_size,
+            font_size: self.zoomed_font_size(),
             metrics: self.metrics,
             palette: &self.palette,
             origin: self.origin(),
@@ -409,13 +415,15 @@ impl TerminalView {
         self.handle_key(&event)
     }
 
-    /// Whether [param event] does anything in a terminal: sends something, scrolls or pastes.
+    /// Whether [param event] does anything in a terminal: sends something, scrolls, pastes or
+    /// zooms.
     /// Keys like F13 or Ctrl+1 do nothing.
     #[func]
     fn is_key_used(&self, event: Gd<InputEventKey>) -> bool {
         let input = key_input(&event);
         is_scroll_key(&input)
             || is_paste_key(&input)
+            || zoom_key(&input).is_some()
             || keys::to_bytes(&input, TermMode::empty()).is_some()
     }
 
@@ -438,9 +446,15 @@ impl TerminalView {
         self.update_metrics();
     }
 
+    /// Sets the configured font size. Changing it also resets the zoom.
     #[func]
     fn set_font_size(&mut self, size: i32) {
-        self.font_size = size.max(1);
+        let size = size.max(1);
+        if size == self.font_size {
+            return;
+        }
+        self.font_size = size;
+        self.zoom = 0;
         self.update_metrics();
     }
 
@@ -555,9 +569,27 @@ impl TerminalView {
         });
     }
 
+    fn zoomed_font_size(&self) -> i32 {
+        (self.font_size + self.zoom).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+    }
+
+    fn zoom_font(&mut self, zoom: Zoom) {
+        let before = self.zoomed_font_size();
+        self.zoom = match zoom {
+            Zoom::In => self.zoom + ZOOM_STEP,
+            Zoom::Out => self.zoom - ZOOM_STEP,
+            Zoom::Reset => 0,
+        };
+        // Kept within the limits, so zooming back starts right away.
+        self.zoom = self.zoomed_font_size() - self.font_size;
+        if self.zoomed_font_size() != before {
+            self.update_metrics();
+        }
+    }
+
     fn update_metrics(&mut self) {
         if let Some(fonts) = &self.fonts {
-            self.metrics = Metrics::measure(&fonts.regular, self.font_size);
+            self.metrics = Metrics::measure(&fonts.regular, self.zoomed_font_size());
         }
         self.update_grid_size();
         self.base_mut().queue_redraw();
@@ -634,10 +666,15 @@ impl TerminalView {
 
     // Returns whether the key was used.
     fn handle_key(&mut self, event: &Gd<InputEventKey>) -> bool {
+        let input = key_input(event);
+        // Also after the program exited, while its last screen is shown.
+        if let Some(zoom) = zoom_key(&input) {
+            self.zoom_font(zoom);
+            return true;
+        }
         if self.session.is_none() {
             return false;
         }
-        let input = key_input(event);
         let mode = self.mode();
 
         if is_scroll_key(&input) && !mode.contains(TermMode::ALT_SCREEN) {
@@ -939,4 +976,24 @@ fn is_scroll_key(input: &KeyInput) -> bool {
 
 fn is_paste_key(input: &KeyInput) -> bool {
     input.shift && input.ctrl && input.key == Key::V
+}
+
+enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+// Ctrl+= or Ctrl++, Ctrl+- and Ctrl+0, like other terminals. Ctrl+Shift+- still sends Ctrl+_.
+fn zoom_key(input: &KeyInput) -> Option<Zoom> {
+    if !input.ctrl || input.alt || input.meta {
+        return None;
+    }
+    match input.key {
+        Key::EQUAL | Key::PLUS | Key::KP_ADD => Some(Zoom::In),
+        Key::MINUS if !input.shift => Some(Zoom::Out),
+        Key::KP_SUBTRACT => Some(Zoom::Out),
+        Key::KEY_0 if !input.shift => Some(Zoom::Reset),
+        _ => None,
+    }
 }

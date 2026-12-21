@@ -74,7 +74,14 @@ func _init() -> void:
 		"Typed after the program starts, followed by Enter, e.g. a command for the shell."
 	)
 	config.add_dict("When the program exits", "on_exit", OnExit.KEEP, ON_EXIT_CHOICES)
-	config.add_int_slider("Font size", "font_size", 16, 6, 48)
+	config.add_int_slider(
+		"Font size",
+		"font_size",
+		16,
+		6,
+		48,
+		"Ctrl+Plus and Ctrl+Minus zoom in and out until Ctrl+0 or a change here."
+	)
 	config.add_file_path(
 		"Font file", "font_file", "", "Empty for the system font below.", FONT_FILTERS
 	)
